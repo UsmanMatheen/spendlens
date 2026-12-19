@@ -72,6 +72,7 @@ The generated demo login is in `.local/demo-login.json`. It is ignored by Git. T
 | `AI_TEXT_MODEL`                   | Default `@cf/meta/llama-3.1-8b-instruct-fp8`                                               |
 | `AI_VISION_MODEL`                 | Default `@cf/meta/llama-3.2-11b-vision-instruct`                                           |
 | `AI_EMBEDDING_MODEL`              | Default `@cf/baai/bge-small-en-v1.5`                                                       |
+| `ALLOWED_SIGNUP_EMAILS`           | Comma-separated emails allowed to sign up; signup is closed on HTTPS when unset            |
 | `DEMO_ENABLED`                    | `true` only when demo seeding should be available; production default is `false`           |
 
 Local secrets belong in `.dev.vars`; production secrets use `wrangler secret put`. Public configuration belongs in `wrangler.jsonc`. No secret uses a `VITE_` variable.

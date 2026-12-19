@@ -181,6 +181,57 @@ describe("Plaid synchronization against SQLite", () => {
       .get();
     expect(item?.cursor).toBe("cursor-4");
   });
+  it("reuses kept history when a disconnected bank is connected again", async () => {
+    const db = database(env.DB),
+      feed = (accountId: string, ids: string[]) =>
+        new PlaidProvider(env, (async (url) =>
+          String(url).endsWith("/accounts/get")
+            ? response({ accounts: [{ ...account, account_id: accountId }] })
+            : response({
+                added: ids.map((id) => ({
+                  ...transaction(id),
+                  account_id: accountId,
+                })),
+                modified: [],
+                removed: [],
+                next_cursor: "c",
+                has_more: false,
+              })) as typeof fetch);
+    await syncItem(env, "user", "item", feed("plaid-account", ["a1", "a2"]));
+    await db
+      .update(s.transactions)
+      .set({ notes: "kept note" })
+      .where(eq(s.transactions.sourceId, "a1"));
+    // Disconnect while keeping history, as the disconnect endpoint does.
+    await db
+      .update(s.plaidItems)
+      .set({ encryptedToken: null, status: "disconnected", cursor: null });
+    await db.update(s.accounts).set({ active: false });
+    await db.insert(s.plaidItems).values({
+      id: "item2",
+      userId: "user",
+      providerId: "remote-item-2",
+      encryptedToken: await encryptToken(
+        "access",
+        env.TOKEN_ENCRYPTION_KEY,
+        "user",
+      ),
+      institution: "Test bank",
+      createdAt: "",
+    });
+    const again = feed("plaid-account-2", ["b1", "b2", "b3"]);
+    await syncItem(env, "user", "item2", again);
+    await syncItem(env, "user", "item2", again);
+    const accounts = await db.select().from(s.accounts),
+      rows = await db.select().from(s.transactions);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].active).toBe(true);
+    expect(accounts[0].plaidItemId).toBe("item2");
+    // Two identical kept purchases match one-to-one; the third is new.
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.sourceId).sort()).toEqual(["b1", "b2", "b3"]);
+    expect(rows.filter((r) => r.notes === "kept note")).toHaveLength(1);
+  });
   it("does not advance a cursor when normalized financial data fails validation", async () => {
     const provider = new PlaidProvider(env, (async (url) =>
       String(url).endsWith("/accounts/get")

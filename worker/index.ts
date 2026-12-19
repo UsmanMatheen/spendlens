@@ -117,6 +117,26 @@ app.on(["GET", "POST"], "/api/auth/*", async (c) => {
     const headers = new Headers(c.req.raw.headers);
     headers.set("X-Ledger-User", "auth:" + bucket);
     const body = await c.req.raw.arrayBuffer();
+    if (c.req.path.startsWith("/api/auth/sign-up")) {
+      // Public deployments are closed to strangers: only listed emails may register.
+      const allowed = (c.env.ALLOWED_SIGNUP_EMAILS ?? "")
+          .split(",")
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean),
+        email = z
+          .object({ email: z.string() })
+          .safeParse(JSON.parse(new TextDecoder().decode(body) || "{}"))
+          .data?.email.trim()
+          .toLowerCase();
+      if (
+        allowed.length
+          ? !email || !allowed.includes(email)
+          : c.env.APP_URL.startsWith("https:")
+      )
+        throw new HTTPException(403, {
+          message: "Signup is closed for this SpendLens deployment.",
+        });
+    }
     const response = await c.env.LEDGER.get(
       c.env.LEDGER.idFromName("auth:" + bucket),
     ).fetch(new Request(c.req.raw.url, { method: "POST", headers, body }));

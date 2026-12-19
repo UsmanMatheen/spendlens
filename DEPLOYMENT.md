@@ -16,7 +16,10 @@ npx wrangler secret put BETTER_AUTH_SECRET
 npx wrangler secret put TOKEN_ENCRYPTION_KEY
 npx wrangler secret put PLAID_CLIENT_ID
 npx wrangler secret put PLAID_SECRET
+npx wrangler secret put ALLOWED_SIGNUP_EMAILS
 ```
+
+`ALLOWED_SIGNUP_EMAILS` is a comma-separated list of the only emails allowed to create accounts. On an HTTPS deployment signup is closed until it is set.
 
 Generate independent random values for production. `TOKEN_ENCRYPTION_KEY` must encode exactly 32 random bytes in base64; `BETTER_AUTH_SECRET` must contain at least 32 random characters. `npm run setup` generates local examples, but production should use fresh values.
 

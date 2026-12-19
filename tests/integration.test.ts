@@ -305,6 +305,34 @@ describe("authorization and untrusted input", () => {
       ).status,
     ).toBe(403);
   });
+  it("closes signup on HTTPS deployments except for listed emails", async () => {
+    const attempt = (extra: Partial<Env>, email: string) =>
+      app.request(
+        "https://app.example/api/auth/sign-up/email",
+        {
+          method: "POST",
+          headers: {
+            Origin: "https://app.example",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ email, password: "x".repeat(20), name: "A" }),
+        },
+        {
+          ...env,
+          INTERNAL_USER: undefined,
+          APP_URL: "https://app.example",
+          LEDGER: {
+            idFromName: () => "id",
+            get: () => ({ fetch: async () => new Response("{}") }),
+          },
+          ...extra,
+        } as unknown as Env,
+      );
+    expect((await attempt({}, "a@example.test")).status).toBe(403);
+    const list = { ALLOWED_SIGNUP_EMAILS: "Owner@example.test" };
+    expect((await attempt(list, "a@example.test")).status).toBe(403);
+    expect((await attempt(list, "owner@example.test")).status).toBe(200);
+  });
   it("prevents all tested cross-user object access and SQL injection", async () => {
     const db = database(env.DB),
       other = await ingest(

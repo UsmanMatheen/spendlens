@@ -19,12 +19,6 @@
 			"database_id": "cf9b150b-5379-4af4-afb1-3942e9002c28",
 			"migrations_dir": "migrations",
 		},
-		{
-			"binding": "spendlens",
-			"database_name": "spendlens",
-			"database_id": "cf9b150b-5379-4af4-afb1-3942e9002c28",
-			"remote": true
-		},
 	],
 	"durable_objects": {
 		"bindings": [

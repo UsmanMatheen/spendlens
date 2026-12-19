@@ -15,5 +15,6 @@ export interface Env {
   AI_VISION_MODEL: string;
   AI_EMBEDDING_MODEL: string;
   DEMO_ENABLED: string;
+  ALLOWED_SIGNUP_EMAILS?: string;
   INTERNAL_USER?: string;
 }
