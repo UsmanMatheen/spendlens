@@ -1,0 +1,35 @@
+# AI pipeline
+
+AI supplies interpretation, never arithmetic. `WorkersAIProvider` implements extraction, merchant normalization, classification, query parsing, embedding similarity, insight wording, and recommendation explanation. The default product uses deterministic insight wording and calculations; model-generated wording is an optional adapter capability.
+
+## Configuration
+
+Set `AI_ENABLED=true`, add `"ai": { "binding": "AI" }` to Wrangler configuration, and deploy on your own Cloudflare account. For local remote inference, follow Cloudflare's current Wrangler AI binding instructions; local development otherwise leaves AI disabled. Model calls consume that account's quota.
+
+The defaults were checked against Cloudflare's model catalog during implementation:
+
+- [Llama 3.1 8B FP8](https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct-fp8/) for structured language tasks.
+- [Llama 3.2 11B Vision](https://developers.cloudflare.com/workers-ai/models/llama-3.2-11b-vision-instruct/) for images.
+- [BGE small English](https://developers.cloudflare.com/workers-ai/models/bge-small-en-v1.5/) for merchant embeddings.
+
+The vision model requires an initial request with `{"prompt":"agree"}` accepting Meta's license and acceptable-use terms. Perform that explicitly for your account; the application does not accept licenses on your behalf. Model IDs are environment variables and can be changed independently of financial logic. Provider availability, quotas, and model behavior can change.
+
+## Import stages
+
+1. The browser validates size/extension, hashes original bytes with SHA-256, and selects an owned account.
+2. CSV is parsed locally with explicit debit/credit or sign conventions. Invalid rows block acceptance instead of silently disappearing.
+3. PDF.js extracts text and groups it into lines by page coordinates. Supported rows are parsed locally. Unrecognized text layouts use configured text AI; scanned pages render to PNG and use vision. A PDF is limited to 30 pages and an import to 500 rows.
+4. The server checks upload size and image signatures, never trusting MIME alone. Uploaded bytes are held transiently and not stored.
+5. AI output must match strict Zod JSON schemas. Amounts are decimal strings. The application converts them to validated integer cents; AI never calculates totals.
+6. Invalid structured output gets one repair attempt. Repeated failure produces an actionable manual-review/retry error. It cannot write malformed financial records.
+7. A preview compares extracted records with the ledger. Confirmation saves normalized records and provenance, then discards staged row payloads. File names, hashes, source pages, and confidence survive.
+
+Prompts explicitly mark all financial document text and questions as untrusted data and prohibit following embedded instructions. Account/card-number-like sequences are redacted from persisted descriptions. Raw documents are not included in logs.
+
+## Classification and learning
+
+User category choices and normalized merchant rules outrank keywords. Unknown merchants remain in Review. The optional **Suggest a category with AI** action first compares embeddings with the user's confirmed merchant rules, accepting a suggestion only above a conservative similarity threshold and separation from alternatives. Otherwise it requests a validated category from the text model. AI suggestions remain visibly unconfirmed until the user saves; this avoids silently teaching the ledger model mistakes. Confirmed rules prevent repeat model calls.
+
+The deterministic query parser handles common categories, known merchants, amount thresholds, and common periods. Unsupported questions can use a strict AI filter schema. Unknown merchant-specific questions do not silently become all-spending totals. No generated SQL is executed. The server applies the validated filter to user-owned records and calculates the answer.
+
+An authenticated hourly AI allowance limits extraction/classification/query use. Usage records store operation, success, and timestamp, not document or prompt content. If AI is disabled, unavailable, or returns invalid data, CSV, supported PDFs, Plaid, manual entry, category review, budgets, and analytics still work.

@@ -1,0 +1,661 @@
+import { TransactionList } from "./transaction-list";
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import {
+  Search,
+  Plus,
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  SlidersHorizontal,
+  Check,
+  Link2,
+  Download,
+} from "lucide-react";
+import { useData, useAction, send, type TransactionPage } from "./api";
+import {
+  useApp,
+  Modal,
+  Card,
+  PageTitle,
+  Empty,
+  Loading,
+  ErrorState,
+} from "./components";
+import {
+  categories,
+  type Transaction,
+  type Split,
+  typeSchema,
+} from "../shared/types";
+import { cents, money, personalShare } from "../shared/money";
+import { iso, monthDays } from "../shared/analytics";
+export function Transactions({ review = false }: { review?: boolean }) {
+  const { month, account, openAdd } = useApp(),
+    [params, setParams] = useSearchParams(),
+    [page, setPage] = useState(1),
+    [selected, setSelected] = useState(new Set<string>()),
+    [bulkCategory, setBulkCategory] = useState("Groceries");
+  const search = params.get("search") ?? "",
+    category = params.get("category") ?? "",
+    from = params.get("from") ?? month + "-01",
+    to = params.get("to") ?? month + "-" + monthDays(month);
+  const query = useData<TransactionPage>(
+    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : { from, to }), ...(params.get("account") || account ? { account: params.get("account") || account } : {}) })}`,
+  );
+  const bulk = useAction(
+    (changes: unknown) =>
+      send("/transactions/bulk", { ids: [...selected], changes }),
+    "Transactions updated",
+  );
+  const setFilter = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next);
+    setPage(1);
+    setSelected(new Set());
+  };
+  return (
+    <>
+      <PageTitle
+        eyebrow={
+          review ? "A LITTLE HUMAN PERSPECTIVE" : "EVERY DOLLAR HAS A STORY"
+        }
+        title={review ? "Needs your attention." : "Your everyday, in detail."}
+        description={
+          review
+            ? "Help your ledger learn. Confirm uncertain merchants, categories, and possible duplicates."
+            : "Your full ledger, with a clear distinction between the statement amount and your share."
+        }
+        action={
+          <button className="button" onClick={openAdd}>
+            <Plus size={17} />
+            Add expense
+          </button>
+        }
+      />
+      <Card>
+        <div className="transaction-toolbar">
+          <div className="search-field">
+            <Search size={18} />
+            <input
+              aria-label="Search transactions"
+              placeholder="Search merchants, notes, tags…"
+              value={search}
+              onChange={(e) => setFilter("search", e.target.value)}
+            />
+          </div>
+          <select
+            aria-label="Filter by category"
+            value={category}
+            onChange={(e) => setFilter("category", e.target.value)}
+          >
+            <option value="">All categories</option>
+            {categories.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          <a href="/api/export?format=csv" className="button secondary small">
+            <Download size={15} />
+            Export
+          </a>
+        </div>
+        {!review && (
+          <div className="date-filters">
+            <SlidersHorizontal size={15} />
+            <label>
+              From{" "}
+              <input
+                aria-label="From date"
+                type="date"
+                value={from}
+                onChange={(e) => setFilter("from", e.target.value)}
+              />
+            </label>
+            <label>
+              To{" "}
+              <input
+                aria-label="To date"
+                type="date"
+                value={to}
+                onChange={(e) => setFilter("to", e.target.value)}
+              />
+            </label>
+          </div>
+        )}
+        {selected.size > 0 && (
+          <div className="bulk-bar">
+            <strong>{selected.size} selected</strong>
+            <select
+              aria-label="Bulk category"
+              value={bulkCategory}
+              onChange={(e) => setBulkCategory(e.target.value)}
+            >
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+            <button
+              className="button small"
+              disabled={bulk.isPending}
+              onClick={() =>
+                bulk.mutate(
+                  { category: bulkCategory, learn: true },
+                  { onSuccess: () => setSelected(new Set()) },
+                )
+              }
+            >
+              <Check size={14} />
+              Apply
+            </button>
+            <button
+              className="text-button"
+              onClick={() =>
+                bulk.mutate(
+                  { type: "internal_transfer" },
+                  { onSuccess: () => setSelected(new Set()) },
+                )
+              }
+            >
+              Mark transfer
+            </button>
+            <button
+              className="text-button"
+              onClick={() =>
+                bulk.mutate(
+                  { excluded: true },
+                  { onSuccess: () => setSelected(new Set()) },
+                )
+              }
+            >
+              Exclude
+            </button>
+          </div>
+        )}
+        {query.isLoading ? (
+          <Loading />
+        ) : query.error ? (
+          <ErrorState error={query.error} />
+        ) : query.data?.rows.length ? (
+          <>
+            <TransactionList
+              rows={query.data.rows}
+              selected={selected}
+              onSelect={(id) =>
+                setSelected((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  return next;
+                })
+              }
+            />
+            <div className="pagination">
+              <span>
+                {query.data.count} transactions · Page {page}
+              </span>
+              <div>
+                <button
+                  className="icon-button"
+                  aria-label="Previous page"
+                  disabled={page === 1}
+                  onClick={() => setPage((p) => p - 1)}
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label="Next page"
+                  disabled={page * 30 >= query.data.count}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <Empty
+            title={
+              review
+                ? "All caught up. A clearer picture."
+                : "Nothing here just yet."
+            }
+          >
+            {review
+              ? "New uncertain transactions will appear here."
+              : "Try another filter or add your first expense."}
+          </Empty>
+        )}
+      </Card>
+    </>
+  );
+}
+interface FormValues {
+  merchant: string;
+  description: string;
+  amount: string;
+  date: string;
+  accountId: string;
+  category: string;
+  type: string;
+  notes: string;
+  tags: string;
+  splitMode: string;
+  splitValue: string;
+  learn: boolean;
+  excluded: boolean;
+  recurring: boolean;
+  refundPurchaseId: string;
+}
+export function TransactionEditor({
+  id,
+  onClose,
+}: {
+  id: string | null;
+  onClose: () => void;
+}) {
+  const query = useData<Transaction>(
+    id ? "/transactions/" + id : "/transactions?size=1",
+  );
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={id ? "A closer look" : "Add an expense"}
+      description={
+        id
+          ? "Every detail, down to your share."
+          : "Cash, a missing charge, or a little something along the way."
+      }
+      wide
+    >
+      {id && query.isLoading ? (
+        <Loading />
+      ) : id && query.error ? (
+        <ErrorState error={query.error} />
+      ) : (
+        <TransactionForm
+          key={id ?? "new"}
+          transaction={id ? query.data : undefined}
+          onClose={onClose}
+        />
+      )}
+    </Modal>
+  );
+}
+function TransactionForm({
+  transaction: t,
+  onClose,
+}: {
+  transaction?: Transaction;
+  onClose: () => void;
+}) {
+  const { bootstrap } = useApp(),
+    [tab, setTab] = useState("details"),
+    [mergeId, setMergeId] = useState(""),
+    [error, setError] = useState("");
+  const { register, handleSubmit, watch, setValue } = useForm<FormValues>({
+    defaultValues: {
+      merchant: t?.merchant ?? "",
+      description: t?.description ?? "",
+      amount: t ? (t.amountCents / 100).toFixed(2) : "",
+      date: t?.date ?? iso(new Date()),
+      accountId: t?.accountId ?? bootstrap.accounts[0]?.id ?? "",
+      category: t?.category ?? "Other",
+      type: t?.type ?? "expense",
+      notes: t?.notes ?? "",
+      tags: t?.tags.join(", ") ?? "",
+      splitMode: t?.split.mode ?? "mine",
+      splitValue:
+        t?.split.mode === "equal"
+          ? String(t.split.count)
+          : t?.split.mode === "percent"
+            ? String(t.split.basisPoints / 100)
+            : t?.split.mode === "amount"
+              ? String(t.split.amountCents / 100)
+              : "2",
+      learn: !!t,
+      excluded: t?.excluded ?? false,
+      recurring: t?.recurring ?? false,
+      refundPurchaseId: "",
+    },
+  });
+  const action = useAction(
+    async (data: FormValues) => {
+      const amount = cents(data.amount);
+      if (amount < 0)
+        throw new Error(
+          "Enter a positive amount and choose the transaction type.",
+        );
+      const split = makeSplit(data.splitMode, data.splitValue);
+      personalShare(amount, split);
+      const common = {
+        merchant: data.merchant,
+        amountCents: amount,
+        date: data.date,
+        accountId: data.accountId,
+        category: data.category,
+        type: data.type,
+        notes: data.notes,
+        tags: data.tags
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+        split,
+        learn: data.learn,
+        excluded: data.excluded,
+        recurring: data.recurring,
+        ...(data.refundPurchaseId
+          ? { refundPurchaseId: data.refundPurchaseId }
+          : {}),
+      };
+      if (t) return send("/transactions/" + t.id, common, "PATCH");
+      const result = await send<{ id: string }>("/transactions", {
+        ...common,
+        description: data.description || data.merchant,
+        direction: ["income", "refund", "reward", "reimbursement"].includes(
+          data.type,
+        )
+          ? "credit"
+          : "debit",
+      });
+      return send(
+        "/transactions/" + result.id,
+        { split, excluded: data.excluded, recurring: data.recurring },
+        "PATCH",
+      );
+    },
+    t ? "Transaction updated" : "Expense added",
+  );
+  const merge = useAction(
+    () => send("/transactions/" + t?.id + "/merge", { targetId: mergeId }),
+    "Duplicate merged",
+  );
+  const suggest = useAction(
+    () =>
+      send<{ category: string; confidence: number }>(
+        "/transactions/" + t?.id + "/suggest",
+      ),
+    "Category suggestion ready for your review",
+  );
+  const splitMode = watch("splitMode"),
+    amount = watch("amount"),
+    splitValue = watch("splitValue");
+  let preview = 0;
+  try {
+    preview = personalShare(
+      cents(amount || "0"),
+      makeSplit(splitMode, splitValue),
+    );
+  } catch {
+    /* Show field errors on submission; incomplete typing is allowed. */
+  }
+  return (
+    <>
+      <div className="tabs">
+        <button
+          className={tab === "details" ? "active" : ""}
+          onClick={() => setTab("details")}
+        >
+          Details & share
+        </button>
+        {t && (
+          <button
+            className={tab === "source" ? "active" : ""}
+            onClick={() => setTab("source")}
+          >
+            Source & evidence
+          </button>
+        )}
+      </div>
+      {tab === "source" && t ? (
+        <div className="modal-body">
+          <dl className="detail-list">
+            <dt>Original description</dt>
+            <dd>{t.description}</dd>
+            <dt>Classification</dt>
+            <dd>
+              {t.classificationSource} · {Math.round(t.confidence * 100)}%
+              confidence
+            </dd>
+            <dt>Ledger ID</dt>
+            <dd className="mono">{t.id}</dd>
+          </dl>
+          {t.sources?.map((s) => (
+            <div className="source-card" key={s.id}>
+              <Link2 size={18} />
+              <div>
+                <strong>{s.filename ?? s.sourceType}</strong>
+                <small>
+                  {s.page ? "Page " + s.page + " · " : ""}
+                  {s.sourceType} · {Math.round(s.confidence * 100)}% extraction
+                  confidence
+                </small>
+              </div>
+            </div>
+          ))}
+          <p className="help-text">
+            Original documents are discarded after extraction. This provenance
+            stays attached to the canonical transaction.
+          </p>
+          <label>
+            Merge into another transaction
+            <input
+              placeholder="Canonical transaction ID"
+              value={mergeId}
+              onChange={(e) => setMergeId(e.target.value)}
+            />
+          </label>
+          <button
+            className="button secondary"
+            disabled={!mergeId || merge.isPending}
+            onClick={() => merge.mutate(undefined, { onSuccess: onClose })}
+          >
+            Merge duplicate
+          </button>
+        </div>
+      ) : (
+        <form
+          className="modal-body"
+          onSubmit={handleSubmit((data) => {
+            setError("");
+            try {
+              makeSplit(data.splitMode, data.splitValue);
+              action.mutate(data, { onSuccess: onClose });
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          })}
+        >
+          {t?.reviewReason && (
+            <div className="notice amber">{t.reviewReason}</div>
+          )}
+          {t && bootstrap.aiEnabled && (
+            <button
+              type="button"
+              className="button secondary"
+              disabled={suggest.isPending}
+              onClick={() =>
+                suggest.mutate(undefined, {
+                  onSuccess: (r) => setValue("category", r.category),
+                })
+              }
+            >
+              {suggest.isPending
+                ? "Considering your merchant history…"
+                : "Suggest a category with AI"}
+            </button>
+          )}
+          <div className="form-grid">
+            <label>
+              Merchant
+              <input required maxLength={200} {...register("merchant")} />
+            </label>
+            <label>
+              Statement amount ($)
+              <input required inputMode="decimal" {...register("amount")} />
+            </label>
+            <label>
+              Transaction date
+              <input required type="date" {...register("date")} />
+            </label>
+            <label>
+              Account
+              <select required {...register("accountId")}>
+                <option value="" disabled>
+                  Choose an account
+                </option>
+                {bootstrap.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Category
+              <select aria-label="Category" {...register("category")}>
+                {categories.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Transaction type
+              <select {...register("type")}>
+                {typeSchema.options.map((type) => (
+                  <option key={type} value={type}>
+                    {type.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="split-box">
+            <div>
+              <span className="eyebrow">WHAT’S REALLY YOURS</span>
+              <h3>
+                Your share <strong>{money(preview)}</strong>
+              </h3>
+            </div>
+            <div className="form-grid">
+              <label>
+                Split this expense
+                <select {...register("splitMode")}>
+                  <option value="mine">Mine · 100%</option>
+                  <option value="equal">Split equally</option>
+                  <option value="percent">Custom percentage</option>
+                  <option value="amount">My dollar amount</option>
+                  <option value="others">Entirely someone else’s</option>
+                </select>
+              </label>
+              {["equal", "percent", "amount"].includes(splitMode) && (
+                <label>
+                  {splitMode === "equal"
+                    ? "Number of people"
+                    : splitMode === "percent"
+                      ? "My percentage"
+                      : "My amount ($)"}
+                  <input
+                    inputMode="decimal"
+                    required
+                    {...register("splitValue")}
+                  />
+                </label>
+              )}
+            </div>
+            <small>
+              Original statement amount stays intact. Equal splits assign
+              remainder cents starting with you.
+            </small>
+          </div>
+          <label>
+            Notes
+            <textarea rows={2} maxLength={2000} {...register("notes")} />
+          </label>
+          <label>
+            Tags <span className="optional">comma separated</span>
+            <input
+              placeholder="Shared, Work, Chicago trip"
+              {...register("tags")}
+            />
+          </label>
+          {watch("type") === "refund" && (
+            <label>
+              Original purchase ID <span className="optional">optional</span>
+              <input {...register("refundPurchaseId")} />
+            </label>
+          )}
+          <div className="checkbox-stack">
+            <label>
+              <input type="checkbox" {...register("learn")} />
+              Always use this category for this merchant
+            </label>
+            <label>
+              <input type="checkbox" {...register("recurring")} />
+              This is a recurring bill or subscription
+            </label>
+            <label>
+              <input type="checkbox" {...register("excluded")} />
+              Exclude this transaction from spending
+            </label>
+          </div>
+          {error && (
+            <p role="alert" className="inline-error">
+              {error}
+            </p>
+          )}
+          {action.error && (
+            <p role="alert" className="inline-error">
+              {action.error.message}
+            </p>
+          )}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={onClose}
+            >
+              Cancel
+            </button>
+            <button
+              className="button"
+              disabled={action.isPending || !bootstrap.accounts.length}
+            >
+              {action.isPending
+                ? "Saving…"
+                : t
+                  ? "Save & confirm"
+                  : "Add expense"}
+              <ArrowUpRight size={16} />
+            </button>
+          </div>
+          {!bootstrap.accounts.length && (
+            <p className="help-text">
+              Create an account on the Accounts page first.
+            </p>
+          )}
+        </form>
+      )}
+    </>
+  );
+}
+function makeSplit(mode: string, value: string): Split {
+  if (mode === "mine" || mode === "others") return { mode };
+  if (mode === "equal") {
+    const count = Number(value);
+    if (!Number.isInteger(count) || count < 2 || count > 100)
+      throw new Error("Use between 2 and 100 people");
+    return { mode, count };
+  }
+  if (mode === "percent") {
+    const basisPoints = cents(value);
+    if (basisPoints < 0 || basisPoints > 10000)
+      throw new Error("Percentage must be between 0 and 100");
+    return { mode, basisPoints };
+  }
+  return { mode: "amount", amountCents: cents(value) };
+}

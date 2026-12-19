@@ -1,0 +1,1237 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  BarChart,
+  Bar,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import {
+  Plus,
+  ArrowUpRight,
+  Sparkles,
+  CalendarDays,
+  ArrowRight,
+  Printer,
+  Download,
+  Check,
+  Repeat,
+  Users,
+  Trash2,
+  Send,
+  AlertCircle,
+} from "lucide-react";
+import { useData, useAction, send } from "./api";
+import {
+  useApp,
+  PageTitle,
+  Card,
+  Metric,
+  Progress,
+  Badge,
+  Modal,
+  Empty,
+  Loading,
+  ErrorState,
+  CategoryIcon,
+} from "./components";
+import { useAnalytics, chartColors } from "./overview";
+import {
+  categories,
+  type FinancialQuery,
+  type Transaction,
+} from "../shared/types";
+import { money, cents, sum, ratio } from "../shared/money";
+import { TransactionList } from "./transaction-list";
+export function Budgets() {
+  const { month, bootstrap } = useApp(),
+    a = useAnalytics(),
+    [editing, setEditing] = useState<{
+      category: string;
+      amount: string;
+      fixed: boolean;
+    } | null>(null),
+    [suggestions, setSuggestions] = useState(false);
+  const save = useAction(
+    (data: { category: string; amount: string; fixed: boolean }) =>
+      send("/budgets", {
+        month,
+        category: data.category,
+        amountCents: cents(data.amount),
+        fixed: data.fixed,
+      }),
+    "Budget saved",
+  );
+  if (a.isLoading) return <Loading />;
+  if (a.error) return <ErrorState error={a.error} />;
+  if (!a.data) return null;
+  const data = a.data,
+    budgets = bootstrap.budgets.filter(
+      (b) => b.month === month && b.category !== "Overall",
+    );
+  return (
+    <>
+      <PageTitle
+        eyebrow="A LITTLE INTENTION GOES A LONG WAY"
+        title="Make room for what matters."
+        description="A spending plan that respects your real life, your shared expenses, and the month ahead."
+        action={
+          <button
+            className="button"
+            onClick={() =>
+              setEditing({ category: "Overall", amount: "", fixed: false })
+            }
+          >
+            <Plus size={17} />
+            Set a budget
+          </button>
+        }
+      />
+      <div className="metrics-grid three">
+        <Metric
+          featured
+          label="YOUR MONTHLY PLAN"
+          value={money(data.budgetCents)}
+          detail="Personal spending · after splits"
+        />
+        <Metric
+          label="ROOM REMAINING"
+          value={money(data.remainingCents)}
+          detail={`${money(data.obligationsCents)} reserved for expected bills`}
+        />
+        <Metric
+          label="CURRENT OUTLOOK"
+          value={data.budgetState}
+          detail="Based on projected spend and obligations"
+        />
+      </div>
+      <Card
+        className="overall-budget"
+        title="The whole month"
+        action={
+          <button
+            className="text-link"
+            onClick={() =>
+              setEditing({
+                category: "Overall",
+                amount: String(data.budgetCents / 100),
+                fixed: false,
+              })
+            }
+          >
+            Edit plan <ArrowUpRight size={15} />
+          </button>
+        }
+      >
+        <div className="budget-overall-numbers">
+          <strong>
+            {money(data.personalCents)}
+            <small> spent so far</small>
+          </strong>
+          <span>{money(data.budgetCents)} planned</span>
+        </div>
+        <Progress value={data.personalCents} max={data.budgetCents} />
+        <p className="help-text">
+          {data.elapsed} of {data.days} days elapsed. Your forecast includes{" "}
+          {money(data.obligationsCents)} in recurring bills and expected
+          variable spending.
+        </p>
+      </Card>
+      <div className="section-heading">
+        <div>
+          <h2>A place for every priority</h2>
+          <p>Fixed essentials and flexible everyday spending.</p>
+        </div>
+        <button
+          className="button secondary small"
+          onClick={() => setSuggestions(true)}
+        >
+          <Sparkles size={15} />
+          Build from my history
+        </button>
+      </div>
+      <div className="budgets-grid">
+        {budgets.map((b) => {
+          const spent =
+            data.categories.find((c) => c.category === b.category)
+              ?.amountCents ?? 0;
+          return (
+            <Card className="category-budget" key={b.id}>
+              <div className="budget-card-title">
+                <CategoryIcon category={b.category} />
+                <div>
+                  <h3>{b.category}</h3>
+                  <small>
+                    {b.fixed ? "Fixed expense" : "Flexible spending"}
+                  </small>
+                </div>
+                <button
+                  className="icon-button"
+                  aria-label={"Edit " + b.category + " budget"}
+                  onClick={() =>
+                    setEditing({
+                      category: b.category,
+                      amount: String(b.amountCents / 100),
+                      fixed: b.fixed,
+                    })
+                  }
+                >
+                  <ArrowUpRight size={18} />
+                </button>
+              </div>
+              <div className="budget-amount">
+                <strong>{money(spent)}</strong>
+                <span>of {money(b.amountCents)}</span>
+              </div>
+              <Progress
+                value={spent}
+                max={b.amountCents}
+                label={b.category + " budget"}
+              />
+              <div className="budget-card-bottom">
+                <span>
+                  {spent > b.amountCents
+                    ? money(spent - b.amountCents) + " over"
+                    : money(b.amountCents - spent) + " left"}
+                </span>
+                <Badge tone={spent > b.amountCents ? "red" : "green"}>
+                  {spent > b.amountCents ? "Over budget" : "Within plan"}
+                </Badge>
+              </div>
+            </Card>
+          );
+        })}
+        <button
+          className="add-account-card compact-add"
+          onClick={() =>
+            setEditing({ category: "Groceries", amount: "", fixed: false })
+          }
+        >
+          <Plus size={24} />
+          <h3>Add a category budget</h3>
+        </button>
+      </div>
+      <Goals />
+      <Modal
+        open={!!editing}
+        onClose={() => setEditing(null)}
+        title={
+          editing?.category === "Overall"
+            ? "Your monthly spending plan"
+            : "A budget for this category"
+        }
+      >
+        <form
+          className="modal-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (editing)
+              save.mutate(editing, { onSuccess: () => setEditing(null) });
+          }}
+        >
+          <label>
+            Category
+            <select
+              value={editing?.category ?? "Overall"}
+              onChange={(e) =>
+                setEditing((v) =>
+                  v ? { ...v, category: e.target.value } : null,
+                )
+              }
+            >
+              <option>Overall</option>
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Monthly amount ($)
+            <input
+              required
+              inputMode="decimal"
+              value={editing?.amount ?? ""}
+              onChange={(e) =>
+                setEditing((v) => (v ? { ...v, amount: e.target.value } : null))
+              }
+            />
+          </label>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={editing?.fixed ?? false}
+              onChange={(e) =>
+                setEditing((v) =>
+                  v ? { ...v, fixed: e.target.checked } : null,
+                )
+              }
+            />
+            This is a fixed expense
+          </label>
+          <button className="button full" disabled={save.isPending}>
+            Save budget
+          </button>
+        </form>
+      </Modal>
+      <Modal
+        open={suggestions}
+        onClose={() => setSuggestions(false)}
+        title="Let your history guide you"
+        description="Three-month category medians, rounded up to the nearest $10. Nothing changes until you choose a budget."
+      >
+        <div className="modal-body">
+          {data.historyDays < 60 ? (
+            <Empty title="A little more history will help">
+              Import at least two months for useful suggestions.
+            </Empty>
+          ) : (
+            data.categories
+              .filter((c) => c.historicalMedianCents > 0)
+              .map((c) => (
+                <div className="suggestion-row" key={c.category}>
+                  <div>
+                    <strong>{c.category}</strong>
+                    <small>Median {money(c.historicalMedianCents)}</small>
+                  </div>
+                  <button
+                    className="button secondary small"
+                    onClick={() => {
+                      setSuggestions(false);
+                      setEditing({
+                        category: c.category,
+                        amount: String(
+                          Math.ceil(c.historicalMedianCents / 1000) * 10,
+                        ),
+                        fixed: false,
+                      });
+                    }}
+                  >
+                    Use{" "}
+                    {money(Math.ceil(c.historicalMedianCents / 1000) * 1000)}
+                  </button>
+                </div>
+              ))
+          )}
+        </div>
+      </Modal>
+    </>
+  );
+}
+function Goals() {
+  const { month } = useApp(),
+    a = useAnalytics(),
+    goals = useData<
+      {
+        id: string;
+        name: string;
+        category: string;
+        targetCents: number;
+        month: string;
+      }[]
+    >("/goals"),
+    [open, setOpen] = useState(false);
+  const add = useAction(
+    (data: { name: string; category: string; amount: string }) =>
+      send("/goals", {
+        name: data.name,
+        category: data.category,
+        targetCents: cents(data.amount),
+        month,
+      }),
+    "Goal created",
+  );
+  const remove = useAction(
+    (id: string) => send("/goals/" + id, {}, "DELETE"),
+    "Goal removed",
+  );
+  return (
+    <Card
+      title="Small goals, meaningful progress"
+      action={
+        <button className="text-link" onClick={() => setOpen(true)}>
+          <Plus size={16} />
+          Add goal
+        </button>
+      }
+    >
+      {goals.data?.filter((g) => g.month === month).length ? (
+        goals.data
+          .filter((g) => g.month === month)
+          .map((g) => {
+            const spent =
+              g.category === "Overall"
+                ? (a.data?.personalCents ?? 0)
+                : (a.data?.categories.find((c) => c.category === g.category)
+                    ?.amountCents ?? 0);
+            return (
+              <div className="goal-row" key={g.id}>
+                <div>
+                  <strong>{g.name}</strong>
+                  <small>
+                    {money(spent)} of {money(g.targetCents)} spending limit
+                  </small>
+                  <Progress value={spent} max={g.targetCents} />
+                </div>
+                <button
+                  className="icon-button"
+                  aria-label={"Delete goal " + g.name}
+                  onClick={() => remove.mutate(g.id)}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            );
+          })
+      ) : (
+        <p className="quiet-note">
+          Set a category or overall spending limit that you want to keep in
+          view.
+        </p>
+      )}
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="A goal for this month"
+      >
+        <form
+          className="modal-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            add.mutate(
+              {
+                name: String(f.get("name")),
+                category: String(f.get("category")),
+                amount: String(f.get("amount")),
+              },
+              { onSuccess: () => setOpen(false) },
+            );
+          }}
+        >
+          <label>
+            Goal name
+            <input name="name" required placeholder="Keep dining intentional" />
+          </label>
+          <label>
+            Category
+            <select name="category">
+              <option>Overall</option>
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Spending limit ($)
+            <input name="amount" required inputMode="decimal" />
+          </label>
+          <button className="button">Create goal</button>
+        </form>
+      </Modal>
+    </Card>
+  );
+}
+export function Insights() {
+  const a = useAnalytics(),
+    navigate = useNavigate(),
+    { month } = useApp(),
+    [question, setQuestion] = useState(""),
+    [result, setResult] = useState<{
+      query: FinancialQuery;
+      totalCents: number;
+      previousCents: number | null;
+      count: number;
+      transactions: Transaction[];
+    } | null>(null);
+  const ask = useAction(
+    () => send<NonNullable<typeof result>>("/query", { question }),
+    "",
+  );
+  if (a.isLoading) return <Loading />;
+  if (a.error) return <ErrorState error={a.error} />;
+  if (!a.data) return null;
+  const d = a.data;
+  return (
+    <>
+      <PageTitle
+        eyebrow="LESS GUESSING. MORE UNDERSTANDING."
+        title="A fresh perspective."
+        description="Patterns, possibilities, and the little things that add up. Every number comes from your ledger."
+      />
+      <Card className="ask-card">
+        <Sparkles size={23} />
+        <div>
+          <h2>What’s on your mind?</h2>
+          <p>
+            Try “Compare restaurant spending with last month” or “Show charges
+            over $50”.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              ask.mutate(undefined, { onSuccess: setResult });
+            }}
+          >
+            <input
+              aria-label="Ask about your spending"
+              required
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="How much did I spend on groceries?"
+            />
+            <button className="button" disabled={ask.isPending}>
+              <Send size={17} />
+              <span>{ask.isPending ? "Looking…" : "Ask"}</span>
+            </button>
+          </form>
+        </div>
+      </Card>
+      {result && (
+        <Card
+          title={`${money(result.totalCents)} · ${result.count} matching records`}
+          action={<Badge>{result.query.metric} spending</Badge>}
+        >
+          <p className="help-text">
+            {result.query.from} through {result.query.to}
+            {result.query.category ? " · " + result.query.category : ""}
+            {result.query.merchant ? " · " + result.query.merchant : ""}
+            {result.previousCents !== null
+              ? " · Previous equivalent period: " + money(result.previousCents)
+              : ""}
+          </p>
+          <TransactionList rows={result.transactions.slice(0, 5)} compact />
+        </Card>
+      )}
+      <div className="metrics-grid three">
+        <Metric
+          label="NO-SPEND DAYS"
+          value={String(d.noSpendDays)}
+          detail={`Out of ${d.elapsed} elapsed days`}
+          icon={CalendarDays}
+        />
+        <Metric
+          label="FEES & INTEREST"
+          value={money(d.feesCents)}
+          detail="A clear view of avoidable costs"
+        />
+        <Metric
+          label="SHARED WITH OTHERS"
+          value={money(d.sharedCents)}
+          detail="Kept out of your personal spending"
+          icon={Users}
+        />
+      </div>
+      <div className="two-columns">
+        <Card title="What changed" action={<Badge>Same days last month</Badge>}>
+          <div className="comparison-list">
+            {d.categories.slice(0, 8).map((c) => (
+              <button
+                key={c.category}
+                onClick={() =>
+                  navigate(
+                    "/transactions?category=" + encodeURIComponent(c.category),
+                  )
+                }
+              >
+                <CategoryIcon category={c.category} />
+                <div>
+                  <strong>{c.category}</strong>
+                  <small>
+                    {money(c.previousCents)} → {money(c.amountCents)}
+                  </small>
+                </div>
+                <span
+                  className={
+                    c.differenceCents <= 0 ? "positive-text" : "warning-text"
+                  }
+                >
+                  {c.differenceCents > 0 ? "+" : ""}
+                  {money(c.differenceCents)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </Card>
+        <Card title="The places in your everyday">
+          <div className="merchant-list">
+            {d.merchants.slice(0, 6).map((m, i) => (
+              <button
+                key={m.merchant}
+                onClick={() =>
+                  navigate(
+                    "/transactions?search=" + encodeURIComponent(m.merchant),
+                  )
+                }
+              >
+                <span className="rank">{String(i + 1).padStart(2, "0")}</span>
+                <div>
+                  <strong>{m.merchant}</strong>
+                  <small>
+                    {m.count} purchases · {money(m.averageCents)} average
+                  </small>
+                </div>
+                <strong>{money(m.amountCents)}</strong>
+                <ArrowUpRight size={16} />
+              </button>
+            ))}
+          </div>
+        </Card>
+      </div>
+      <Card
+        title="Your spending calendar"
+        action={
+          <span className="chart-caption">Click a day to see its story</span>
+        }
+      >
+        <div className="calendar-weekdays">
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => (
+            <span key={w}>{w}</span>
+          ))}
+        </div>
+        <div className="spending-calendar">
+          {Array.from(
+            { length: new Date(month + "-01T12:00:00Z").getUTCDay() },
+            (_, i) => (
+              <div key={"empty" + i} />
+            ),
+          )}
+          {d.daily.map((day) => (
+            <button
+              key={day.day}
+              disabled={!day.elapsed}
+              className={day.amountCents ? "has-spend" : ""}
+              style={
+                {
+                  "--intensity": String(
+                    Math.max(
+                      0.08,
+                      Math.min(
+                        0.5,
+                        (day.amountCents /
+                          Math.max(1, ...d.daily.map((x) => x.amountCents))) *
+                          0.5,
+                      ),
+                    ),
+                  ),
+                } as React.CSSProperties
+              }
+              onClick={() =>
+                navigate(`/transactions?from=${day.date}&to=${day.date}`)
+              }
+            >
+              <span>{day.day}</span>
+              <strong>
+                {day.elapsed
+                  ? day.amountCents
+                    ? money(day.amountCents)
+                    : "—"
+                  : ""}
+              </strong>
+              {day.elapsed && !day.amountCents && <small>No spend</small>}
+            </button>
+          ))}
+        </div>
+      </Card>
+      <div className="two-columns">
+        <Card title="A closer look at the unusual">
+          {d.anomalies.length ? (
+            d.anomalies.map((t) => (
+              <button
+                className="insight-row"
+                key={t.id}
+                onClick={() =>
+                  navigate(
+                    "/transactions?search=" + encodeURIComponent(t.merchant),
+                  )
+                }
+              >
+                <AlertCircle size={19} />
+                <div>
+                  <strong>
+                    {t.merchant} · {money(t.amountCents)}
+                  </strong>
+                  <p>
+                    Above the historical category median of{" "}
+                    {money(t.typicalCents)} and its usual variation.
+                  </p>
+                </div>
+                <ArrowUpRight size={16} />
+              </button>
+            ))
+          ) : (
+            <Empty title="No unusual amounts detected">
+              We compare purchases with category medians and their normal
+              variation.
+            </Empty>
+          )}
+        </Card>
+        <Card title="Still fits this month">
+          {d.recommendations.length ? (
+            d.recommendations.map((r) => (
+              <details className="recommendation-detail" key={r.category}>
+                <summary>
+                  <CategoryIcon category={r.category} />
+                  <div>
+                    <strong>
+                      Up to {r.count} {r.category.toLowerCase()} visits
+                    </strong>
+                    <small>
+                      Typical cost {money(r.typicalCents)} · {r.confidence}
+                    </small>
+                  </div>
+                </summary>
+                <p>
+                  {money(d.discretionaryCents)} remains after bills, essentials,
+                  and pending expenses. This category has{" "}
+                  {money(r.categoryRemainingCents)} available. These are
+                  alternatives; each uses the same allowance.
+                </p>
+                <ul>
+                  {r.examples.map((e) => (
+                    <li key={e.id}>
+                      {e.date} · {e.merchant} · {money(e.amountCents)}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ))
+          ) : (
+            <Empty title="A plan grows with your history">
+              Set a budget and import previous months for grounded
+              recommendations.
+            </Empty>
+          )}
+        </Card>
+      </div>
+      <Card title="The rhythm of your week">
+        <div className="weekday-bars">
+          {d.heatmap.map((h) => (
+            <div key={h.weekday}>
+              <span>
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][h.weekday]}
+              </span>
+              <Progress
+                value={h.amountCents}
+                max={Math.max(...d.heatmap.map((x) => x.amountCents), 1)}
+              />
+              <strong>{money(h.amountCents)}</strong>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </>
+  );
+}
+export function Recurring() {
+  const a = useAnalytics();
+  if (a.isLoading) return <Loading />;
+  if (a.error) return <ErrorState error={a.error} />;
+  if (!a.data) return null;
+  const d = a.data,
+    monthly = sum(
+      d.recurring.map((r) =>
+        r.cadence === "annual"
+          ? ratio(r.personalCents, 1, 12)
+          : r.cadence === "weekly"
+            ? ratio(r.personalCents, 52, 12)
+            : r.personalCents,
+      ),
+    );
+  return (
+    <>
+      <PageTitle
+        eyebrow="THE FAMILIAR RHYTHM OF YOUR MONEY"
+        title="The things that come around."
+        description="Bills, subscriptions, and services detected from consistent merchant, amount, and timing patterns."
+      />
+      <div className="metrics-grid three">
+        <Metric
+          featured
+          label="MONTHLY RECURRING"
+          value={money(monthly)}
+          detail="Normalized personal cost"
+          icon={Repeat}
+        />
+        <Metric
+          label="ANNUALIZED COST"
+          value={money(monthly * 12)}
+          detail="At the current recurring amounts"
+        />
+        <Metric
+          label="STILL EXPECTED THIS MONTH"
+          value={money(d.obligationsCents)}
+          detail={`${d.upcoming.length} upcoming payments`}
+          icon={CalendarDays}
+        />
+      </div>
+      <Card title="Your recurring picture">
+        {d.recurring.length ? (
+          <div className="recurring-list">
+            {d.recurring.map((r) => (
+              <div key={r.merchant + r.transactionIds[0]}>
+                <CategoryIcon category={r.category} />
+                <div>
+                  <strong>{r.merchant}</strong>
+                  <small>
+                    {r.category} · {r.cadence}
+                  </small>
+                </div>
+                <div>
+                  <span>
+                    Expected{" "}
+                    {new Date(r.nextDate + "T12:00:00Z").toLocaleDateString(
+                      "en-US",
+                      { month: "short", day: "numeric" },
+                    )}
+                  </span>
+                  <Badge
+                    tone={r.confidence === "confirmed" ? "green" : "amber"}
+                  >
+                    {r.confidence === "confirmed"
+                      ? "Consistent pattern"
+                      : "Estimated pattern"}
+                  </Badge>
+                </div>
+                <div className="recurring-amount">
+                  <strong>{money(r.personalCents)}</strong>
+                  {r.priceChangeCents > 0 && (
+                    <small className="warning-text">
+                      Price increased {money(r.priceChangeCents)}
+                    </small>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Empty title="Patterns need a little history">
+            Import previous months or mark known bills as recurring in their
+            transaction details.
+          </Empty>
+        )}
+      </Card>
+      <div className="notice">
+        <CalendarDays size={19} />
+        <span>
+          Dates and amounts are estimates from past activity. A recurring
+          pattern is not a guarantee that a bill will be charged.
+        </span>
+      </div>
+    </>
+  );
+}
+export function Reports() {
+  const a = useAnalytics(),
+    { month } = useApp();
+  const finalize = useAction(
+    () => send("/snapshots", { month }),
+    "Month finalized",
+  );
+  if (a.isLoading) return <Loading />;
+  if (a.error) return <ErrorState error={a.error} />;
+  if (!a.data) return null;
+  const d = a.data;
+  return (
+    <>
+      <PageTitle
+        eyebrow="YOUR MONTH, WITH PERSPECTIVE"
+        title="A story worth understanding."
+        description={`Your ${new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric" })} spending report. Through ${d.through}.`}
+        action={
+          <div className="button-group no-print">
+            <button className="button secondary" onClick={() => window.print()}>
+              <Printer size={16} />
+              Print report
+            </button>
+            <a className="button" href="/api/export?format=csv">
+              <Download size={16} />
+              Export ledger
+            </a>
+          </div>
+        }
+      />
+      <div className="metrics-grid">
+        <Metric
+          featured
+          label="MY ACTUAL SPENDING"
+          value={money(d.personalCents)}
+          detail="After shared expenses and refunds"
+        />
+        <Metric
+          label="GROSS STATEMENT SPEND"
+          value={money(d.grossCents)}
+          detail="Posted spending net of refunds"
+        />
+        <Metric
+          label="BUDGET OUTCOME"
+          value={money(d.remainingCents)}
+          detail={d.budgetState}
+        />
+        <Metric
+          label="NO-SPEND DAYS"
+          value={String(d.noSpendDays)}
+          detail={`${d.elapsed} days in this report`}
+        />
+      </div>
+      <div className="two-columns">
+        <Card title="Where the month went">
+          <div className="report-table">
+            {d.categories.map((c) => (
+              <div key={c.category}>
+                <span>{c.category}</span>
+                <strong>{money(c.amountCents)}</strong>
+                <small>
+                  {c.changeBps === null
+                    ? "No previous spend"
+                    : `${(c.changeBps / 100).toFixed(1)}% vs previous`}
+                </small>
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card title="Week by week">
+          <div className="report-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={d.weeks}>
+                <CartesianGrid vertical={false} stroke="var(--line)" />
+                <XAxis
+                  dataKey="week"
+                  tickFormatter={(v) => v.slice(5)}
+                  tick={{ fill: "var(--muted)", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tickFormatter={(v) => "$" + v / 100}
+                  tick={{ fill: "var(--muted)", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip formatter={(v) => money(Number(v))} />
+                <Bar
+                  dataKey="amountCents"
+                  name="Personal spend"
+                  fill={chartColors[0]}
+                  radius={[5, 5, 0, 0]}
+                />
+                <Bar
+                  dataKey="previousCents"
+                  name="Previous month equivalent days"
+                  fill={chartColors[2]}
+                  radius={[5, 5, 0, 0]}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="help-text">
+            Weeks use your selected start day. Comparisons align ordinal days in
+            each month.
+          </p>
+          <div className="budget-facts">
+            <span>
+              Previous period<strong>{money(d.previousCents)}</strong>
+            </span>
+            <span>
+              Shared with others<strong>{money(d.sharedCents)}</strong>
+            </span>
+            <span>
+              Refunds received<strong>{money(d.refundCents)}</strong>
+            </span>
+            <span>
+              Fees & interest<strong>{money(d.feesCents)}</strong>
+            </span>
+          </div>
+        </Card>
+      </div>
+      <Card title="A longer view">
+        <div className="report-chart">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={d.monthlyTrend}>
+              <CartesianGrid vertical={false} stroke="var(--line)" />
+              <XAxis
+                dataKey="month"
+                tick={{ fill: "var(--muted)", fontSize: 11 }}
+                tickFormatter={(v) => v.slice(5)}
+              />
+              <YAxis
+                tickFormatter={(v) => "$" + v / 100}
+                tick={{ fill: "var(--muted)", fontSize: 11 }}
+              />
+              <Tooltip formatter={(v) => money(Number(v))} />
+              <Bar
+                dataKey="amountCents"
+                name="Personal spending"
+                fill={chartColors[0]}
+                radius={[5, 5, 0, 0]}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+        <p className="help-text">
+          Current month is partial. Months without recorded transactions may be
+          incomplete.
+        </p>
+      </Card>
+      <Card title="Before you close the month">
+        <div className="finalize-card">
+          <div>
+            <Badge tone={d.reviewCount ? "amber" : "green"}>
+              {d.reviewCount
+                ? `${d.reviewCount} need review`
+                : "Review inbox clear"}
+            </Badge>
+            <p>
+              Confirm that every account and statement is represented before
+              finalizing. A snapshot records this report; later ledger changes
+              mark it as out of date.
+            </p>
+            {d.snapshot && (
+              <small>
+                Snapshot saved {new Date(d.snapshot.createdAt).toLocaleString()}{" "}
+                ·{" "}
+                {d.snapshot.stale
+                  ? "Ledger changed since finalization"
+                  : "Current"}
+              </small>
+            )}
+          </div>
+          <button
+            className="button no-print"
+            disabled={
+              finalize.isPending ||
+              month >= new Date().toISOString().slice(0, 7)
+            }
+            onClick={() => finalize.mutate()}
+          >
+            <Check size={16} />
+            Finalize month
+          </button>
+        </div>
+      </Card>
+      <details className="calculation-notes">
+        <summary>How this report is calculated</summary>
+        <p>
+          Money is stored in integer cents. Spending excludes payments,
+          transfers, income, rewards, reimbursements, duplicates, removed
+          transactions, and excluded accounts. Refunds reduce spending. Pending
+          transactions are separate by default.
+        </p>
+        <p>
+          Forecasts combine weekday spending history with expected recurring
+          bills. With fewer than 28 history days, the variable spending forecast
+          falls back to current pace with a wider uncertainty range. Data
+          completeness is never inferred from activity alone.
+        </p>
+      </details>
+    </>
+  );
+}
+interface PeopleData {
+  people: { id: string; name: string }[];
+  participants: {
+    id: string;
+    personId: string;
+    transactionId: string;
+    amountCents: number;
+    direction: string;
+    settled: boolean;
+    settlementId: string | null;
+  }[];
+}
+export function Shared() {
+  const data = useData<PeopleData>("/people"),
+    [adding, setAdding] = useState(false),
+    [assigning, setAssigning] = useState(false);
+  const add = useAction(
+    (name: string) => send("/people", { name }),
+    "Person added",
+  );
+  const assign = useAction(
+    (values: Record<string, string>) =>
+      send("/participants", {
+        transactionId: values.transactionId,
+        personId: values.personId,
+        amountCents: cents(values.amount),
+        direction: values.direction,
+      }),
+    "Share assigned",
+  );
+  const settle = useAction(
+    (id: string) => send("/participants/" + id, { settled: true }, "PATCH"),
+    "Marked as settled",
+  );
+  const owed = sum(
+      data.data?.participants
+        .filter((p) => !p.settled && p.direction === "owed_to_me")
+        .map((p) => p.amountCents) ?? [],
+    ),
+    owe = sum(
+      data.data?.participants
+        .filter((p) => !p.settled && p.direction === "i_owe")
+        .map((p) => p.amountCents) ?? [],
+    );
+  return (
+    <>
+      <PageTitle
+        eyebrow="A FAIR SHARE OF THE PICTURE"
+        title="Shared moments. Clear balances."
+        description="Split an expense in its details, then assign what’s owed to the people involved."
+        action={
+          <button className="button" onClick={() => setAdding(true)}>
+            <Plus size={16} />
+            Add a person
+          </button>
+        }
+      />
+      <div className="metrics-grid three">
+        <Metric
+          featured
+          label="OWED TO YOU"
+          value={money(owed)}
+          detail="Outstanding participant shares"
+        />
+        <Metric
+          label="YOU OWE"
+          value={money(owe)}
+          detail="Outstanding amounts to settle"
+        />
+        <Metric
+          label="SETTLED"
+          value={money(
+            sum(
+              data.data?.participants
+                .filter((p) => p.settled)
+                .map((p) => p.amountCents) ?? [],
+            ),
+          )}
+          detail="Resolved participant shares"
+        />
+      </div>
+      <Card
+        title="The people in your picture"
+        action={
+          <button className="text-link" onClick={() => setAssigning(true)}>
+            Assign a share <ArrowUpRight size={16} />
+          </button>
+        }
+      >
+        {data.data?.people.length ? (
+          data.data.people.map((p) => (
+            <div className="person-section" key={p.id}>
+              <h3>
+                <Users size={19} />
+                {p.name}
+              </h3>
+              {data.data.participants
+                .filter((x) => x.personId === p.id)
+                .map((x) => (
+                  <div className="settlement-row" key={x.id}>
+                    <span>
+                      {x.direction === "owed_to_me" ? "Owes you" : "You owe"}{" "}
+                      <strong>{money(x.amountCents)}</strong>
+                    </span>
+                    {x.settled ? (
+                      <Badge tone="green">Settled</Badge>
+                    ) : (
+                      <button
+                        className="button secondary small"
+                        onClick={() => settle.mutate(x.id)}
+                      >
+                        Mark settled
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          ))
+        ) : (
+          <Empty title="Money feels better when it’s clear">
+            Add your roommate, partner, or a friend to track shared expenses.
+          </Empty>
+        )}
+      </Card>
+      <Modal open={adding} onClose={() => setAdding(false)} title="Add someone">
+        <form
+          className="modal-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add.mutate(String(new FormData(e.currentTarget).get("name")), {
+              onSuccess: () => setAdding(false),
+            });
+          }}
+        >
+          <label>
+            Name
+            <input
+              name="name"
+              required
+              placeholder="Roommate, partner, friend…"
+            />
+          </label>
+          <button className="button">Add person</button>
+        </form>
+      </Modal>
+      <Modal
+        open={assigning}
+        onClose={() => setAssigning(false)}
+        title="Assign a share"
+        description="First set the personal split on the transaction, then assign the remaining share here."
+      >
+        <form
+          className="modal-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            assign.mutate(
+              Object.fromEntries(new FormData(e.currentTarget)) as Record<
+                string,
+                string
+              >,
+              { onSuccess: () => setAssigning(false) },
+            );
+          }}
+        >
+          <label>
+            Person
+            <select required name="personId">
+              {data.data?.people.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Transaction ID
+            <input
+              name="transactionId"
+              required
+              placeholder="From transaction → Source & evidence"
+            />
+          </label>
+          <label>
+            Amount ($)
+            <input name="amount" required inputMode="decimal" />
+          </label>
+          <label>
+            Direction
+            <select name="direction">
+              <option value="owed_to_me">They owe me</option>
+              <option value="i_owe">I owe them</option>
+            </select>
+          </label>
+          <button className="button">Assign share</button>
+        </form>
+      </Modal>
+      <div className="notice">
+        <ArrowRight size={18} />
+        <span>
+          Reimbursements are separate ledger entries. Receiving a reimbursement
+          does not reduce personal spending a second time after a split.
+        </span>
+      </div>
+    </>
+  );
+}

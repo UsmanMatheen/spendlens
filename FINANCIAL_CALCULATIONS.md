@@ -1,0 +1,43 @@
+# Financial calculations
+
+The source of truth is integer cents. `cents()` parses decimal strings with at most two fractional digits and rejects scientific notation, malformed values, and unsafe magnitudes. `sum()` accumulates using BigInt and refuses unsafe integer results. Proportions use integer multiplication and half-up rounding; floats are limited to confidence scores, statistical similarity, and visual formatting.
+
+## Spending
+
+Expense, fee, and interest types contribute positive amounts. Refunds contribute negative amounts in the period the refund posts. Income, rewards/cashback, reimbursements, internal transfers, and credit-card payments contribute zero. Removed records, merged duplicates, explicit exclusions, and excluded accounts contribute zero. The default includes posted entries only; the pending toggle is explicit.
+
+**Gross spending** uses original statement amounts, net of refund amounts. **Personal spending** uses personal shares, net of the allocated personal refund credits. A split never changes the original amount. Purchase and refund entries both remain visible.
+
+Credit-card purchases are expenses; paying the credit-card balance is a movement between accounts, never a second expense. Merchant/type keywords and Plaid structured classification detect these before ordinary categories. Human overrides are supported. A credit on a credit-card account that is neither a payment nor a reward is considered a refund and can require review.
+
+## Shared expenses
+
+Equal splits use `base = floor(amount / participantCount)`. Remainder cents are assigned in stable order beginning with the owner. Thus $10 / 3 is `[334,333,333]`; $217.37 / 4 is `[5435,5434,5434,5434]`; $77.93 / 4 is `[1949,1948,1948,1948]`. Every cent is allocated exactly once.
+
+Custom percentages use integer basis points, 0–10,000. Custom dollar shares must be between zero and the original amount. “Entirely someone else's” has personal share zero but retains gross spend. Assigned participant totals cannot exceed the appropriate personal/other share. Settlements do not change personal spend a second time.
+
+For linked refunds, the engine sorts refund rows by date and ID. Each refund receives the difference between the rounded cumulative personal refund before and after that row. This prevents a series of tiny partial refunds from gaining or losing a cent: a full refund cancels the personal purchase exactly. User edits that make linked refunds exceed the purchase are rejected before the transaction changes. A bank correction that creates a discrepancy is flagged for review.
+
+## Duplicates
+
+Provider source identities are unique per user and source. Pending-to-posted records retain a canonical ID and append posted provenance. A later removal of the pending source cannot remove the posted transaction.
+
+Cross-source matching requires the same owned account, currency, amount, direction, pending status, normalized merchant, and compatible dates. A unique same-day, high-confidence candidate may be merged. Ambiguous/near-date candidates remain separate, excluded from totals, and explicitly queued for review. Multiple same-source bank purchases are never collapsed by amount/merchant alone. Each row in a single imported statement can claim a canonical transaction at most once.
+
+## Periods and comparisons
+
+The selected current month is labeled through its elapsed UTC date. Current month-to-date compares with the previous month's same ordinal days, capped at the shorter month's last day. February and leap years are supported. Prior completed months use their complete calendar span. Monthly trend charts label the current month as partial; missing history is not evidence of a complete zero-spend month.
+
+Weeks follow the user's Monday/Sunday preference. Weekly comparisons use the same ordinal date ranges in the prior month. No-spend days count elapsed dates without a positive personal expense, optionally excluding fixed/recurring categories. Refund-only days do not become spending days.
+
+## Budgets, forecasts, and possibilities
+
+Remaining budget is overall budget minus personal spending. Over-budget means actual spend exceeds the budget. Watch means forecast spending exceeds it. On-track means neither condition applies; the report explains the calculation.
+
+Recurring candidates require an eligible bill/service category or explicit recurring designation, multiple occurrences, stable cadence, and reasonably similar amounts. Ordinary repeated grocery/restaurant visits are not treated as subscriptions. Monthly, weekly, and annual cadences are supported; overdue stale patterns drop out. Future bill dates are estimates.
+
+Forecast = actual personal spending + upcoming recurring personal costs + expected remaining variable spending. Variable spending uses weekday amounts and counts over up to three prior months, including observed zero-spend days. Recurring transactions are removed from that variable history. With less than 28 observed history days, the fallback uses current variable pace. Ranges use wider margins when history is thin; they are heuristic uncertainty bands, not statistical guarantees. Seasonality is not inferred from insufficient data.
+
+Recommendation allowance = max(0, budget remaining − upcoming bills − expected essentials − pending reserve). Essentials use historical grocery/transport/health spending, or remaining essential-category budgets without history. Suggestions require at least three historical examples, use median personal activity cost, and respect category and overall allowances. They are alternatives, not an additive itinerary. Keeping the allowance unspent is always valid.
+
+Anomalies require at least five prior category observations and compare a purchase with median plus the larger of three median absolute deviations or one median. No AI invents thresholds, totals, examples, or explanations.

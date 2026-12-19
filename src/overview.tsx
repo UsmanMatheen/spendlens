@@ -1,0 +1,462 @@
+import { Link, useNavigate } from "react-router-dom";
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
+import {
+  ArrowUpRight,
+  ArrowRight,
+  Wallet,
+  CalendarDays,
+  TrendingUp,
+  Sparkles,
+  ShieldCheck,
+  SlidersHorizontal,
+  Landmark,
+} from "lucide-react";
+import { useData, type TransactionPage } from "./api";
+import {
+  Card,
+  Metric,
+  Progress,
+  PageTitle,
+  Loading,
+  ErrorState,
+  Empty,
+  CategoryIcon,
+  Badge,
+  useApp,
+} from "./components";
+import { money } from "../shared/money";
+import type { Analytics } from "../shared/analytics";
+import { TransactionList } from "./transaction-list";
+export const chartColors = [
+  "#315d4e",
+  "#759885",
+  "#b7c9a7",
+  "#daa97c",
+  "#bab2cd",
+  "#8daeb7",
+  "#d2c799",
+];
+export function useAnalytics() {
+  const { month, account, includePending } = useApp();
+  return useData<
+    Analytics & { snapshot: { stale: boolean; createdAt: string } | null }
+  >(
+    `/analytics?month=${month}${account ? "&account=" + account : ""}${includePending ? "&pending=true" : ""}`,
+  );
+}
+export default function Overview() {
+  const { month, account, includePending, setIncludePending, bootstrap } =
+      useApp(),
+    query = useAnalytics(),
+    navigate = useNavigate();
+  const recent = useData<TransactionPage>(
+    `/transactions?from=${month}-01&to=${month}-31&size=5${account ? "&account=" + account : ""}`.replace(
+      `${month}-31`,
+      `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()}`,
+    ),
+  );
+  if (query.isLoading) return <Loading />;
+  if (query.error) return <ErrorState error={query.error} />;
+  if (!query.data) return null;
+  const a = query.data,
+    positive = a.categories.filter((c) => c.amountCents > 0),
+    pieTotal = positive.reduce((s, c) => s + c.amountCents, 0);
+  return (
+    <>
+      <PageTitle
+        eyebrow="THE BIG PICTURE"
+        title="Your money, in focus."
+        description={`A little perspective on ${new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "long" })}. Through ${new Date(a.through + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`}
+        action={
+          <label className="toggle-label">
+            <SlidersHorizontal size={15} />
+            <input
+              type="checkbox"
+              checked={includePending}
+              onChange={(e) => setIncludePending(e.target.checked)}
+            />
+            Include pending
+          </label>
+        }
+      />
+      <div className="metrics-grid">
+        <Metric
+          featured
+          label="MY ACTUAL SPEND"
+          value={money(a.personalCents)}
+          change={a.changeBps}
+          detail="vs. last month, same period"
+        />
+        <Metric
+          label="BUDGET REMAINING"
+          value={a.budgetCents ? money(a.remainingCents) : "Set your budget"}
+          detail={
+            a.budgetCents
+              ? `of ${money(a.budgetCents)} planned`
+              : "A plan makes room for possibilities"
+          }
+          icon={Wallet}
+        />
+        <Metric
+          label="PROJECTED MONTH END"
+          value={money(a.projectionLowCents)}
+          detail={`to ${money(a.projectionHighCents)} · ${a.forecastConfidence.toLowerCase()} confidence`}
+          icon={TrendingUp}
+        />
+        <Metric
+          label="DAYS TO MAKE COUNT"
+          value={String(a.daysRemaining).padStart(2, "0")}
+          detail={`${money(a.obligationsCents)} in expected bills`}
+          icon={CalendarDays}
+        />
+      </div>
+      {!bootstrap.accounts.length ? (
+        <Card>
+          <Empty
+            title="Your picture starts with an account"
+            action={
+              <Link className="button" to="/accounts">
+                Connect an account <ArrowUpRight size={16} />
+              </Link>
+            }
+          >
+            Connect through Plaid, add a cash account, or import a statement to
+            start seeing your spending.
+          </Empty>
+        </Card>
+      ) : (
+        <>
+          <div className="overview-charts">
+            <Card
+              title="The month so far"
+              action={
+                <span className="chart-caption">Cumulative personal spend</span>
+              }
+            >
+              <div className="chart-legend">
+                <span>
+                  <i style={{ background: chartColors[0] }} />
+                  This month
+                </span>
+                <span>
+                  <i style={{ background: "#b8bdb8" }} />
+                  Last month, same days
+                </span>
+                <strong>
+                  {a.changeBps !== null
+                    ? `${Math.abs(a.changeBps / 100).toFixed(1)}% ${a.changeBps <= 0 ? "less" : "more"} spent`
+                    : "Your spending timeline"}
+                </strong>
+              </div>
+              <div
+                className="trend-chart"
+                role="img"
+                aria-label={`Cumulative personal spending is ${money(a.personalCents)}, compared with ${money(a.previousCents)} last month over equivalent days.`}
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={a.cumulative}
+                    margin={{ top: 15, right: 12, left: -14, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient
+                        id="spendGradient"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor="#668b76"
+                          stopOpacity={0.25}
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor="#668b76"
+                          stopOpacity={0}
+                        />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid
+                      vertical={false}
+                      stroke="var(--line)"
+                      strokeDasharray="3 5"
+                    />
+                    <XAxis
+                      dataKey="day"
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fill: "var(--muted)", fontSize: 11 }}
+                      interval={5}
+                      tickFormatter={(v) =>
+                        `${new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "short" })} ${v}`
+                      }
+                    />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fill: "var(--muted)", fontSize: 11 }}
+                      tickFormatter={(v) => "$" + Number(v) / 100}
+                    />
+                    <Tooltip
+                      formatter={(value) => money(Number(value))}
+                      labelFormatter={(day) => `Day ${day}`}
+                      contentStyle={{
+                        background: "var(--surface)",
+                        border: "1px solid var(--line)",
+                        borderRadius: 10,
+                        color: "var(--text)",
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="previous"
+                      name="Previous period"
+                      isAnimationActive={false}
+                      stroke="#a9b2a8"
+                      strokeDasharray="5 5"
+                      strokeWidth={2}
+                      fill="transparent"
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="current"
+                      name="My spend"
+                      isAnimationActive={false}
+                      stroke={chartColors[0]}
+                      strokeWidth={3}
+                      fill="url(#spendGradient)"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="chart-footnote">
+                <span>
+                  <ShieldCheck size={14} />
+                  Calculated from your ledger
+                </span>
+                <Link to="/reports">
+                  Explore your report <ArrowUpRight size={14} />
+                </Link>
+              </div>
+            </Card>
+            <Card
+              title="Where it went"
+              action={
+                <Link
+                  className="icon-button"
+                  aria-label="View spending insights"
+                  to="/insights"
+                >
+                  <ArrowUpRight size={18} />
+                </Link>
+              }
+            >
+              <div
+                className="donut-wrap"
+                role="img"
+                aria-label={positive
+                  .map((c) => `${c.category}: ${money(c.amountCents)}`)
+                  .join(", ")}
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={positive}
+                      dataKey="amountCents"
+                      nameKey="category"
+                      isAnimationActive={false}
+                      innerRadius={66}
+                      outerRadius={84}
+                      paddingAngle={4}
+                      stroke="none"
+                      onClick={(_, index) =>
+                        navigate(
+                          "/transactions?category=" +
+                            encodeURIComponent(positive[index].category),
+                        )
+                      }
+                    >
+                      {positive.map((c, i) => (
+                        <Cell
+                          key={c.category}
+                          fill={chartColors[i % chartColors.length]}
+                          cursor="pointer"
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(v) => money(Number(v))} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="donut-center">
+                  <small>MY SPENDING</small>
+                  <strong>{money(a.personalCents)}</strong>
+                </div>
+              </div>
+              <div className="category-key">
+                {positive.slice(0, 4).map((c, i) => (
+                  <button
+                    key={c.category}
+                    onClick={() =>
+                      navigate(
+                        "/transactions?category=" +
+                          encodeURIComponent(c.category),
+                      )
+                    }
+                  >
+                    <span>
+                      <i style={{ background: chartColors[i] }} />
+                      {c.category}
+                    </span>
+                    <strong>{money(c.amountCents)}</strong>
+                    <small>
+                      {pieTotal
+                        ? Math.round((c.amountCents / pieTotal) * 100)
+                        : 0}
+                      %
+                    </small>
+                  </button>
+                ))}
+              </div>
+            </Card>
+          </div>
+          <section className="recommendation-section">
+            <div className="section-heading">
+              <div className="section-heading-icon">
+                <Sparkles size={21} />
+              </div>
+              <div>
+                <h2>Still fits this month</h2>
+                <p>A few possibilities, grounded in your usual spending.</p>
+              </div>
+              <Badge tone="green">
+                {money(a.discretionaryCents)} after reserves
+              </Badge>
+            </div>
+            {a.recommendations.length ? (
+              <div className="recommendation-grid">
+                {a.recommendations.slice(0, 3).map((r) => (
+                  <button
+                    className="recommendation-card"
+                    key={r.category}
+                    onClick={() => navigate("/insights")}
+                  >
+                    <CategoryIcon category={r.category} />
+                    <div>
+                      <h3>
+                        {r.count === 1
+                          ? "A little room for"
+                          : `Room for up to ${r.count}`}{" "}
+                        {r.category.toLowerCase()}
+                      </h3>
+                      <p>
+                        Typically {money(r.typicalCents)} · Based on your
+                        history
+                      </p>
+                    </div>
+                    <ArrowUpRight size={19} />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="quiet-note">
+                {a.budgetCents
+                  ? "More spending history will make these suggestions more useful."
+                  : "Set a monthly budget to see which activities fit your plan."}{" "}
+                There’s no need to spend what’s left.
+              </div>
+            )}
+            <p className="recommendation-disclaimer">
+              Each possibility uses the same remaining allowance. They are
+              alternatives, not a combined spending plan.
+            </p>
+          </section>
+          <div className="overview-bottom">
+            <Card
+              title="Recent activity"
+              action={
+                <Link className="text-link" to="/transactions">
+                  View all <ArrowRight size={15} />
+                </Link>
+              }
+            >
+              {recent.data?.rows.length ? (
+                <TransactionList rows={recent.data.rows} compact />
+              ) : (
+                <Empty title="No transactions this month">
+                  Choose another month or add an expense.
+                </Empty>
+              )}
+            </Card>
+            <Card title="A plan with breathing room" className="budget-summary">
+              <div className="budget-status">
+                <span>Monthly budget</span>
+                <Badge
+                  tone={
+                    a.budgetState === "On track"
+                      ? "green"
+                      : a.budgetState === "Over budget"
+                        ? "red"
+                        : "amber"
+                  }
+                >
+                  {a.budgetState}
+                </Badge>
+              </div>
+              <div className="budget-large">
+                {money(a.personalCents)}
+                <span> / {money(a.budgetCents)}</span>
+              </div>
+              <Progress value={a.personalCents} max={a.budgetCents} />
+              <div className="budget-facts">
+                <span>
+                  Gross statement spend<strong>{money(a.grossCents)}</strong>
+                </span>
+                <span>
+                  Pending activity<strong>{money(a.pendingCents)}</strong>
+                </span>
+                <span>
+                  Expected bills<strong>{money(a.obligationsCents)}</strong>
+                </span>
+                <span>
+                  Essentials reserved
+                  <strong>{money(a.essentialReserveCents)}</strong>
+                </span>
+              </div>
+              <Link className="button secondary full" to="/budgets">
+                Give your budget a look <ArrowUpRight size={15} />
+              </Link>
+            </Card>
+          </div>
+          <div className="data-note">
+            <Landmark size={17} />
+            <p>
+              Your picture is only as complete as your data.{" "}
+              {a.reviewCount
+                ? `${a.reviewCount} transaction${a.reviewCount === 1 ? "" : "s"} need review. `
+                : ""}
+              Account connections and statement imports may not include every
+              transaction.
+            </p>
+            <Link to={a.reviewCount ? "/review" : "/accounts"}>
+              {a.reviewCount ? "Review now" : "View accounts"}{" "}
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+        </>
+      )}
+    </>
+  );
+}

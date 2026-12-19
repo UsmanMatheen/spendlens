@@ -1,0 +1,204 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { generateKeyPair, exportJWK, SignJWT } from "jose";
+import { PlaidProvider, syncItem } from "../worker/plaid";
+import type { Env } from "../worker/env";
+import { sha256 } from "../shared/imports";
+import { testDatabase } from "./d1";
+import { database } from "../worker/store";
+import * as s from "../worker/schema";
+import { encryptToken } from "../worker/crypto";
+import { eq } from "drizzle-orm";
+const envBase = {
+  PLAID_ENV: "sandbox",
+  PLAID_CLIENT_ID: "fixture-client",
+  PLAID_SECRET: "fixture-secret",
+  TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 2).toString("base64"),
+} as Env;
+const response = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+const transaction = (
+  id: string,
+  amount = 10,
+  pending = false,
+  pendingId: string | null = null,
+) => ({
+  transaction_id: id,
+  account_id: "plaid-account",
+  pending_transaction_id: pendingId,
+  date: "2026-09-18",
+  name: "PATEL BROS 1234",
+  merchant_name: "Patel Brothers",
+  amount,
+  iso_currency_code: "USD",
+  pending,
+});
+const account = {
+  account_id: "plaid-account",
+  name: "Card",
+  type: "credit",
+  mask: "1234",
+  balances: { iso_currency_code: "USD" },
+};
+describe("Plaid pagination and authenticated webhooks", () => {
+  it("restarts the entire pagination series from its initial cursor after mutation", async () => {
+    const cursors: unknown[] = [];
+    let call = 0;
+    const transport = async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      cursors.push(body.cursor);
+      call++;
+      if (call === 1)
+        return response({
+          added: [transaction("discarded")],
+          modified: [],
+          removed: [],
+          next_cursor: "page-2",
+          has_more: true,
+        });
+      if (call === 2)
+        return response(
+          { error_code: "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" },
+          400,
+        );
+      return response({
+        added: [transaction("good")],
+        modified: [],
+        removed: [],
+        next_cursor: "final",
+        has_more: false,
+      });
+    };
+    const result = await new PlaidProvider(
+      envBase,
+      transport as typeof fetch,
+    ).syncTransactions("access", "original");
+    expect(cursors).toEqual(["original", "page-2", "original"]);
+    expect(result.added.map((t) => t.transaction_id)).toEqual(["good"]);
+    expect(result.cursor).toBe("final");
+  });
+  it("verifies ES256 signatures, recent issuance and exact raw body hashes", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("ES256"),
+      jwk = await exportJWK(publicKey);
+    const provider = new PlaidProvider(envBase, (async () =>
+        response({
+          key: { ...jwk, alg: "ES256", expired_at: null },
+        })) as typeof fetch),
+      body = '{"item_id":"item","webhook_code":"SYNC_UPDATES_AVAILABLE"}';
+    const jwt = await new SignJWT({ request_body_sha256: await sha256(body) })
+      .setProtectedHeader({ alg: "ES256", kid: "key" })
+      .setIssuedAt()
+      .sign(privateKey);
+    await expect(provider.handleWebhook(body, jwt)).resolves.toBeUndefined();
+    await expect(provider.handleWebhook(body + " ", jwt)).rejects.toThrow();
+    const old = await new SignJWT({ request_body_sha256: await sha256(body) })
+      .setProtectedHeader({ alg: "ES256", kid: "key" })
+      .setIssuedAt(Math.floor(Date.now() / 1000) - 400)
+      .sign(privateKey);
+    await expect(provider.handleWebhook(body, old)).rejects.toThrow();
+  });
+});
+describe("Plaid synchronization against SQLite", () => {
+  let fixture: ReturnType<typeof testDatabase>;
+  let env: Env;
+  beforeEach(async () => {
+    fixture = testDatabase();
+    env = { ...envBase, DB: fixture.binding };
+    const db = database(env.DB);
+    await db
+      .insert(s.user)
+      .values({
+        id: "user",
+        name: "Alex",
+        email: "sync@example.test",
+        emailVerified: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    await db
+      .insert(s.plaidItems)
+      .values({
+        id: "item",
+        userId: "user",
+        providerId: "remote-item",
+        encryptedToken: await encryptToken(
+          "access",
+          env.TOKEN_ENCRYPTION_KEY,
+          "user",
+        ),
+        institution: "Test bank",
+        createdAt: "",
+      });
+  });
+  afterEach(() => fixture.close());
+  it("adds, modifies, replaces pending, removes, and advances the cursor", async () => {
+    let step = 0;
+    const provider = new PlaidProvider(env, (async (url) => {
+      if (String(url).endsWith("/accounts/get"))
+        return response({ accounts: [account] });
+      step++;
+      return response({
+        added:
+          step === 1
+            ? [transaction("pending", 10, true)]
+            : step === 2
+              ? [transaction("posted", 12, false, "pending")]
+              : [],
+        modified: step === 3 ? [transaction("posted", 14)] : [],
+        removed:
+          step === 2
+            ? [{ transaction_id: "pending" }]
+            : step === 4
+              ? [{ transaction_id: "posted" }]
+              : [],
+        next_cursor: "cursor-" + step,
+        has_more: false,
+      });
+    }) as typeof fetch);
+    await syncItem(env, "user", "item", provider);
+    let rows = await database(env.DB).select().from(s.transactions);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].pending).toBe(true);
+    await syncItem(env, "user", "item", provider);
+    rows = await database(env.DB).select().from(s.transactions);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amountCents).toBe(1200);
+    expect(rows[0].removed).toBe(false);
+    await syncItem(env, "user", "item", provider);
+    expect(
+      (await database(env.DB).select().from(s.transactions))[0].amountCents,
+    ).toBe(1400);
+    await syncItem(env, "user", "item", provider);
+    expect(
+      (await database(env.DB).select().from(s.transactions))[0].removed,
+    ).toBe(true);
+    const item = await database(env.DB)
+      .select()
+      .from(s.plaidItems)
+      .where(eq(s.plaidItems.id, "item"))
+      .get();
+    expect(item?.cursor).toBe("cursor-4");
+  });
+  it("does not advance a cursor when normalized financial data fails validation", async () => {
+    const provider = new PlaidProvider(env, (async (url) =>
+      String(url).endsWith("/accounts/get")
+        ? response({ accounts: [account] })
+        : response({
+            added: [transaction("bad", 1.001)],
+            modified: [],
+            removed: [],
+            next_cursor: "bad-cursor",
+            has_more: false,
+          })) as typeof fetch);
+    await expect(syncItem(env, "user", "item", provider)).rejects.toThrow();
+    const item = await database(env.DB)
+      .select()
+      .from(s.plaidItems)
+      .where(eq(s.plaidItems.id, "item"))
+      .get();
+    expect(item?.cursor).toBeNull();
+    expect(item?.syncError).toBe("SYNC_FAILED");
+  });
+});

@@ -1,0 +1,337 @@
+import {
+  createContext,
+  useContext,
+  type ReactNode,
+  Component,
+  type ErrorInfo,
+} from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import {
+  X,
+  ArrowUpRight,
+  ArrowDownRight,
+  SearchX,
+  LoaderCircle,
+  AlertCircle,
+  Wallet,
+  ShoppingBasket,
+  Utensils,
+  Car,
+  House,
+  Film,
+  Coffee,
+  ShoppingBag,
+  Zap,
+  CircleHelp,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { money } from "../shared/money";
+import type { Bootstrap } from "./api";
+export interface AppState {
+  month: string;
+  setMonth: (v: string) => void;
+  account: string;
+  setAccount: (v: string) => void;
+  includePending: boolean;
+  setIncludePending: (v: boolean) => void;
+  bootstrap: Bootstrap;
+  openTransaction: (id: string | null) => void;
+  openAdd: () => void;
+}
+export const AppContext = createContext<AppState | null>(null);
+export function useApp() {
+  const value = useContext(AppContext);
+  if (!value) throw new Error("App context missing");
+  return value;
+}
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  wide = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string;
+  children: ReactNode;
+  wide?: boolean;
+}) {
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(v) => {
+        if (!v) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-overlay" />
+        <Dialog.Content className={"modal " + (wide ? "wide" : "")}>
+          <div className="modal-header">
+            <div>
+              <Dialog.Title>{title}</Dialog.Title>
+              <Dialog.Description>
+                {description ?? "Make changes and save when you are ready."}
+              </Dialog.Description>
+            </div>
+            <Dialog.Close className="icon-button" aria-label="Close dialog">
+              <X size={20} />
+            </Dialog.Close>
+          </div>
+          {children}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+export function Confirm({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  children,
+  busy = false,
+  action = "Confirm",
+}: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  children: ReactNode;
+  busy?: boolean;
+  action?: string;
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title={title}>
+      <div className="modal-body">
+        {children}
+        <div className="form-actions">
+          <button className="button secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="button danger" disabled={busy} onClick={onConfirm}>
+            {action}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+export function PageTitle({
+  eyebrow,
+  title,
+  description,
+  action,
+}: {
+  eyebrow?: string;
+  title: string;
+  description: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="page-heading">
+      <div>
+        {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+export function Card({
+  children,
+  className = "",
+  title,
+  action,
+}: {
+  children: ReactNode;
+  className?: string;
+  title?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <section className={"card " + className}>
+      {title && (
+        <div className="card-heading">
+          <h2>{title}</h2>
+          {action}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+export function Metric({
+  label,
+  value,
+  detail,
+  change,
+  featured = false,
+  icon: Icon = Wallet,
+}: {
+  label: string;
+  value: string;
+  detail?: string;
+  change?: number | null;
+  featured?: boolean;
+  icon?: LucideIcon;
+}) {
+  return (
+    <div className={"metric " + (featured ? "featured" : "")}>
+      <div className="metric-label">
+        {label}
+        <Icon size={17} />
+      </div>
+      <strong>{value}</strong>
+      <div className="metric-detail">
+        {change !== undefined && change !== null ? (
+          <span className={"change " + (change <= 0 ? "good" : "bad")}>
+            {change <= 0 ? (
+              <ArrowDownRight size={14} />
+            ) : (
+              <ArrowUpRight size={14} />
+            )}{" "}
+            {Math.abs(change / 100).toFixed(1)}%
+          </span>
+        ) : null}
+        {detail}
+      </div>
+    </div>
+  );
+}
+export function Progress({
+  value,
+  max,
+  label,
+}: {
+  value: number;
+  max: number;
+  label?: string;
+}) {
+  return (
+    <div
+      className="progress"
+      role="progressbar"
+      aria-label={label ?? "Budget used"}
+      aria-valuemin={0}
+      aria-valuemax={max || 1}
+      aria-valuenow={Math.min(Math.max(value, 0), max || 1)}
+    >
+      <div
+        className={value > max ? "over" : ""}
+        style={{
+          width: `${max ? Math.max(0, Math.min(100, (value / max) * 100)) : 0}%`,
+        }}
+      />
+    </div>
+  );
+}
+export function Empty({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="empty">
+      <div className="empty-icon">
+        <SearchX size={27} />
+      </div>
+      <h3>{title}</h3>
+      <p>{children}</p>
+      {action}
+    </div>
+  );
+}
+export function Loading() {
+  return (
+    <div className="loading" role="status">
+      <LoaderCircle className="spin" size={25} />
+      <span>Bringing things into focus…</span>
+    </div>
+  );
+}
+export function ErrorState({
+  error,
+  retry,
+}: {
+  error: Error;
+  retry?: () => void;
+}) {
+  return (
+    <div className="error-state" role="alert">
+      <AlertCircle />
+      <h3>We couldn’t load this view</h3>
+      <p>{error.message}</p>
+      {retry && (
+        <button className="button secondary" onClick={retry}>
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
+export function Badge({
+  children,
+  tone = "neutral",
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "green" | "amber" | "red";
+}) {
+  return <span className={"badge " + tone}>{children}</span>;
+}
+export const categoryIcon = (category: string): LucideIcon =>
+  ({
+    Groceries: ShoppingBasket,
+    "Meat & Seafood": ShoppingBasket,
+    Restaurants: Utensils,
+    Delivery: Utensils,
+    Gas: Car,
+    Rent: House,
+    Movies: Film,
+    Coffee,
+    Electricity: Zap,
+    Amazon: ShoppingBag,
+  })[category] ?? CircleHelp;
+export function CategoryIcon({ category }: { category: string }) {
+  const Icon = categoryIcon(category);
+  return (
+    <span className={"category-icon tone-" + (category.length % 5)}>
+      <Icon size={19} />
+    </span>
+  );
+}
+export function Amount({ value }: { value: number }) {
+  return <span className="amount">{money(value)}</span>;
+}
+export class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    /* Error details may contain financial data; do not emit them to telemetry. */
+  }
+  render() {
+    return this.state.error ? (
+      <ErrorState
+        error={this.state.error}
+        retry={() => {
+          this.setState({ error: null });
+          window.location.reload();
+        }}
+      />
+    ) : (
+      this.props.children
+    );
+  }
+}

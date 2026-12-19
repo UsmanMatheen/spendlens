@@ -1,0 +1,491 @@
+import type { Transaction, Budget, Recurring } from "./types";
+import { total, spend, spendingTypes } from "./ledger";
+import { sum, median, ratio } from "./money";
+export const iso = (d: Date) => d.toISOString().slice(0, 10);
+export const monthDays = (month: string) =>
+  new Date(
+    Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0),
+  ).getUTCDate();
+export function shiftMonth(month: string, delta: number) {
+  const d = new Date(month + "-01T12:00:00Z");
+  d.setUTCMonth(d.getUTCMonth() + delta);
+  return iso(d).slice(0, 7);
+}
+export function detectRecurring(
+  transactions: Transaction[],
+  asOf: string,
+): Recurring[] {
+  const grouped = new Map<string, Transaction[]>();
+  for (const t of transactions) {
+    if (
+      t.date > asOf ||
+      t.pending ||
+      t.removed ||
+      t.excluded ||
+      t.duplicateOf ||
+      !spendingTypes.has(t.type)
+    )
+      continue;
+    const key = t.merchant + "|" + t.accountId;
+    grouped.set(key, [...(grouped.get(key) ?? []), t]);
+  }
+  const result: Recurring[] = [];
+  for (const rows of grouped.values()) {
+    rows.sort((a, b) => a.date.localeCompare(b.date));
+    const last = rows.at(-1)!;
+    const eligible =
+      last.recurring ||
+      [
+        "Rent",
+        "Electricity",
+        "Gas Utility",
+        "Water",
+        "Internet",
+        "Phone",
+        "Streaming",
+        "Subscriptions",
+        "Gym",
+        "Insurance",
+        "Vehicle Insurance",
+      ].includes(last.category);
+    if (!eligible || rows.length < 2) continue;
+    const gaps = rows
+      .slice(1)
+      .map(
+        (t, i) => (Date.parse(t.date) - Date.parse(rows[i].date)) / 86400000,
+      );
+    const gap = median(gaps.map(Math.round));
+    const cadence =
+      gap >= 26 && gap <= 35
+        ? "monthly"
+        : gap >= 6 && gap <= 8
+          ? "weekly"
+          : gap >= 350 && gap <= 380
+            ? "annual"
+            : null;
+    if (
+      !cadence ||
+      gaps.some(
+        (g) =>
+          Math.abs(g - gap) >
+          (cadence === "monthly" ? 5 : cadence === "annual" ? 15 : 2),
+      )
+    )
+      continue;
+    const typical = median(rows.map((t) => t.amountCents));
+    if (
+      rows.filter(
+        (t) =>
+          Math.abs(t.amountCents - typical) >
+          Math.max(500, ratio(typical, 30, 100)),
+      ).length > 1
+    )
+      continue;
+    const next = new Date(last.date + "T12:00:00Z");
+    if (cadence === "monthly") {
+      const day = next.getUTCDate();
+      next.setUTCDate(1);
+      next.setUTCMonth(next.getUTCMonth() + 1);
+      next.setUTCDate(Math.min(day, monthDays(iso(next).slice(0, 7))));
+    } else if (cadence === "annual")
+      next.setUTCFullYear(next.getUTCFullYear() + 1);
+    else next.setUTCDate(next.getUTCDate() + 7);
+    // A missing expected payment is overdue, not evidence of an endless active subscription.
+    if (Date.parse(asOf) - next.getTime() > 45 * 86400000) continue;
+    result.push({
+      merchant: last.merchant,
+      category: last.category,
+      amountCents: last.amountCents,
+      personalCents: last.personalCents,
+      nextDate: iso(next),
+      cadence,
+      confidence:
+        last.recurring || rows.length >= 3 ? "confirmed" : "estimated",
+      priceChangeCents: last.amountCents - rows.at(-2)!.amountCents,
+      transactionIds: rows.map((t) => t.id),
+    });
+  }
+  return result.sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+}
+export function analyze(
+  transactions: Transaction[],
+  budgets: Budget[],
+  month: string,
+  today = iso(new Date()),
+  weekStart = 1,
+  excludeFixedNoSpend = false,
+  includePending = false,
+) {
+  const days = monthDays(month),
+    isFuture = month > today.slice(0, 7),
+    elapsed = isFuture
+      ? 0
+      : month === today.slice(0, 7)
+        ? Number(today.slice(8))
+        : days;
+  const end = month + "-" + String(Math.max(elapsed, 1)).padStart(2, "0"),
+    prev = shiftMonth(month, -1),
+    prevEnd =
+      prev + "-" + String(Math.min(elapsed, monthDays(prev))).padStart(2, "0");
+  const current = isFuture
+    ? []
+    : transactions.filter((t) => t.date >= month + "-01" && t.date <= end);
+  const previous = isFuture
+    ? []
+    : transactions.filter((t) => t.date >= prev + "-01" && t.date <= prevEnd);
+  const history = transactions.filter(
+    (t) => t.date >= shiftMonth(month, -3) + "-01" && t.date < month + "-01",
+  );
+  const personal = total(current, true, includePending),
+    gross = total(current, false, includePending),
+    previousSpend = total(previous),
+    pending = sum(
+      current.filter((t) => t.pending).map((t) => spend(t, true, true)),
+    );
+  const monthlyBudgets = budgets.filter((b) => b.month === month),
+    overall =
+      monthlyBudgets.find((b) => b.category === "Overall")?.amountCents ?? 0;
+  const recurring = detectRecurring(transactions, end);
+  const upcoming = recurring.filter(
+    (r) => r.nextDate > end && r.nextDate <= month + "-" + days,
+  );
+  const obligations = sum(upcoming.map((r) => r.personalCents));
+  const fixedCategories = new Set(
+    monthlyBudgets.filter((b) => b.fixed).map((b) => b.category),
+  );
+  for (const r of recurring) fixedCategories.add(r.category);
+  const recurringIds = new Set(recurring.flatMap((r) => r.transactionIds));
+  const historyVariable = history.filter((t) => !recurringIds.has(t.id));
+  // Predict remaining variable spending by weekday, using observed history days including zero-spend days.
+  const weekdaySums = Array<number>(7).fill(0),
+    weekdayCounts = Array<number>(7).fill(0);
+  const firstDate = transactions
+    .filter((t) => !t.removed)
+    .reduce((d, t) => (t.date < d ? t.date : d), today);
+  const startHistory = [shiftMonth(month, -3) + "-01", firstDate]
+    .sort()
+    .at(-1)!;
+  for (
+    let d = new Date(startHistory + "T12:00:00Z");
+    iso(d) < month + "-01";
+    d.setUTCDate(d.getUTCDate() + 1)
+  )
+    weekdayCounts[d.getUTCDay()]++;
+  for (const t of historyVariable)
+    weekdaySums[new Date(t.date + "T12:00:00Z").getUTCDay()] += spend(t);
+  let variableForecast = 0;
+  const historyDays = sum(weekdayCounts),
+    currentVariable = total(current.filter((t) => !recurringIds.has(t.id)));
+  for (let day = elapsed + 1; day <= days; day++) {
+    const w = new Date(
+      month + "-" + String(day).padStart(2, "0") + "T12:00:00Z",
+    ).getUTCDay();
+    variableForecast +=
+      historyDays >= 28 && weekdayCounts[w]
+        ? ratio(Math.max(0, weekdaySums[w]), 1, weekdayCounts[w])
+        : elapsed
+          ? ratio(Math.max(currentVariable, 0), 1, elapsed)
+          : 0;
+  }
+  const projection = personal + obligations + variableForecast,
+    margin = ratio(variableForecast, historyDays >= 60 ? 15 : 35, 100);
+  const budgetRemaining = overall - personal,
+    necessities = new Set([
+      "Groceries",
+      "Meat & Seafood",
+      "Gas",
+      "Pharmacy",
+      "Medical",
+      "Public Transit",
+    ]);
+  const historyEssential = total(
+    historyVariable.filter((t) => necessities.has(t.category)),
+  );
+  const essentialReserve = historyDays
+    ? ratio(Math.max(0, historyEssential), days - elapsed, historyDays)
+    : sum(
+        monthlyBudgets
+          .filter((b) => necessities.has(b.category))
+          .map((b) =>
+            Math.max(
+              0,
+              b.amountCents -
+                total(current.filter((t) => t.category === b.category)),
+            ),
+          ),
+      );
+  const pendingReserve = Math.max(0, pending),
+    discretionary = overall
+      ? Math.max(
+          0,
+          budgetRemaining -
+            obligations -
+            essentialReserve -
+            (includePending ? 0 : pendingReserve),
+        )
+      : 0;
+  const categoryNames = [
+    ...new Set([...current, ...previous, ...history].map((t) => t.category)),
+  ];
+  const categoryData = categoryNames
+    .map((category) => {
+      const rows = current.filter((t) => t.category === category),
+        amount = total(rows, true, includePending),
+        before = total(previous.filter((t) => t.category === category));
+      const historical = [1, 2, 3].map((i) =>
+        total(
+          history.filter(
+            (t) =>
+              t.category === category &&
+              t.date.startsWith(shiftMonth(month, -i)),
+          ),
+        ),
+      );
+      const budget =
+        monthlyBudgets.find((b) => b.category === category)?.amountCents ?? 0;
+      return {
+        category,
+        amountCents: amount,
+        previousCents: before,
+        differenceCents: amount - before,
+        changeBps: before ? ratio(amount - before, 10000, before) : null,
+        budgetCents: budget,
+        historicalMedianCents: median(historical),
+        count: rows.filter((t) => spend(t, true, includePending) > 0).length,
+      };
+    })
+    .filter((c) => c.amountCents || c.previousCents || c.historicalMedianCents)
+    .sort((a, b) => b.amountCents - a.amountCents);
+  const daily = Array.from({ length: days }, (_, i) => {
+    const date = month + "-" + String(i + 1).padStart(2, "0"),
+      pd = prev + "-" + String(i + 1).padStart(2, "0");
+    return {
+      day: i + 1,
+      date,
+      amountCents: total(
+        current.filter((t) => t.date === date),
+        true,
+        includePending,
+      ),
+      previousCents:
+        i + 1 <= monthDays(prev)
+          ? total(previous.filter((t) => t.date === pd))
+          : 0,
+      elapsed: i < elapsed,
+    };
+  });
+  let running = 0,
+    prior = 0;
+  const cumulative = daily.map((d) => {
+    running += d.amountCents;
+    prior += d.previousCents;
+    return {
+      ...d,
+      current: d.elapsed ? running : null,
+      previous: d.elapsed ? prior : null,
+    };
+  });
+  const weeks = new Map<
+    string,
+    {
+      week: string;
+      amountCents: number;
+      grossCents: number;
+      previousCents: number;
+    }
+  >();
+  for (const day of daily) {
+    const date = new Date(day.date + "T12:00:00Z");
+    date.setUTCDate(
+      date.getUTCDate() - ((date.getUTCDay() - weekStart + 7) % 7),
+    );
+    const key = iso(date);
+    const row = weeks.get(key) ?? {
+      week: key,
+      amountCents: 0,
+      grossCents: 0,
+      previousCents: 0,
+    };
+    row.amountCents += day.amountCents;
+    row.grossCents += total(
+      current.filter((t) => t.date === day.date),
+      false,
+      includePending,
+    );
+    row.previousCents += day.previousCents;
+    weeks.set(key, row);
+  }
+  const merchantData = [...new Set(current.map((t) => t.merchant))]
+    .map((merchant) => {
+      const rows = current.filter(
+          (t) => t.merchant === merchant && spend(t, true, includePending) > 0,
+        ),
+        amount = total(rows, true, includePending);
+      return {
+        merchant,
+        amountCents: amount,
+        count: rows.length,
+        averageCents: rows.length ? ratio(amount, 1, rows.length) : 0,
+        highestCents: Math.max(0, ...rows.map((t) => t.personalCents)),
+      };
+    })
+    .filter((m) => m.count)
+    .sort((a, b) => b.amountCents - a.amountCents);
+  const recommendations = [
+    "Restaurants",
+    "Movies",
+    "Coffee",
+    "Recreation",
+    "Shopping",
+    "Clothing",
+  ].flatMap((category) => {
+    const rows = history.filter((t) => t.category === category && spend(t) > 0),
+      typical = median(rows.map((t) => t.personalCents));
+    if (rows.length < 3 || typical <= 0) return [];
+    const categoryBudget = monthlyBudgets.find((b) => b.category === category),
+      categoryRemaining = categoryBudget
+        ? Math.max(
+            0,
+            categoryBudget.amountCents -
+              total(current.filter((t) => t.category === category)),
+          )
+        : discretionary;
+    const fits = Math.min(
+      3,
+      Math.floor(Math.min(categoryRemaining, discretionary) / typical),
+    );
+    return fits
+      ? [
+          {
+            category,
+            typicalCents: typical,
+            count: fits,
+            categoryRemainingCents: categoryRemaining,
+            examples: rows.slice(-3).map((t) => ({
+              id: t.id,
+              merchant: t.merchant,
+              amountCents: t.personalCents,
+              date: t.date,
+            })),
+            confidence: rows.length >= 6 ? "Good history" : "Limited history",
+          },
+        ]
+      : [];
+  });
+  const anomalies = current
+    .filter((t) => spend(t) > 0)
+    .flatMap((t) => {
+      const peers = history
+        .filter((h) => h.category === t.category && spend(h) > 0)
+        .map((h) => h.personalCents);
+      if (peers.length < 5) return [];
+      const typical = median(peers),
+        mad = median(peers.map((x) => Math.abs(x - typical)));
+      return t.personalCents > typical + Math.max(3 * mad, typical)
+        ? [
+            {
+              id: t.id,
+              merchant: t.merchant,
+              amountCents: t.personalCents,
+              typicalCents: typical,
+            },
+          ]
+        : [];
+    });
+  const noSpendDays = daily.filter(
+    (d) =>
+      d.elapsed &&
+      !current.some(
+        (t) =>
+          t.date === d.date &&
+          spend(t) > 0 &&
+          (!excludeFixedNoSpend || !fixedCategories.has(t.category)),
+      ),
+  ).length;
+  const heatmap = Array.from({ length: 7 }, (_, weekday) => ({
+    weekday,
+    amountCents: total(
+      current.filter(
+        (t) => new Date(t.date + "T12:00:00Z").getUTCDay() === weekday,
+      ),
+    ),
+  }));
+  const monthlyTrend = Array.from({ length: 12 }, (_, i) => {
+    const m = shiftMonth(month, i - 11);
+    return {
+      month: m,
+      amountCents: total(transactions.filter((t) => t.date.startsWith(m))),
+      grossCents: total(
+        transactions.filter((t) => t.date.startsWith(m)),
+        false,
+      ),
+    };
+  });
+  return {
+    month,
+    through: end,
+    days,
+    elapsed,
+    daysRemaining: days - elapsed,
+    personalCents: personal,
+    grossCents: gross,
+    previousCents: previousSpend,
+    changeBps: previousSpend
+      ? ratio(personal - previousSpend, 10000, previousSpend)
+      : null,
+    pendingCents: pending,
+    budgetCents: overall,
+    remainingCents: budgetRemaining,
+    obligationsCents: obligations,
+    essentialReserveCents: essentialReserve,
+    discretionaryCents: discretionary,
+    projectionLowCents: Math.max(personal, projection - margin),
+    projectionHighCents: projection + margin,
+    forecastConfidence: historyDays >= 60 ? "Moderate" : "Low",
+    historyDays,
+    budgetState: !overall
+      ? "No budget"
+      : personal > overall
+        ? "Over budget"
+        : projection > overall
+          ? "Watch"
+          : "On track",
+    categories: categoryData,
+    daily,
+    cumulative,
+    weeks: [...weeks.values()],
+    merchants: merchantData,
+    recurring,
+    upcoming,
+    recommendations,
+    anomalies,
+    noSpendDays,
+    heatmap,
+    monthlyTrend,
+    feesCents: total(
+      current.filter((t) => t.type === "fee" || t.type === "interest"),
+    ),
+    refundCents: sum(
+      current
+        .filter(
+          (t) =>
+            !t.removed &&
+            !t.excluded &&
+            !t.duplicateOf &&
+            !t.pending &&
+            t.type === "refund",
+        )
+        .map((t) => t.personalCents),
+    ),
+    sharedCents: sum(
+      current
+        .filter((t) => spend(t) > 0)
+        .map((t) => t.amountCents - t.personalCents),
+    ),
+    reviewCount: current.filter((t) => t.review && !t.removed && !t.duplicateOf)
+      .length,
+    transactionCount: current.filter((t) => !t.removed && !t.duplicateOf)
+      .length,
+  };
+}
+export type Analytics = ReturnType<typeof analyze>;
