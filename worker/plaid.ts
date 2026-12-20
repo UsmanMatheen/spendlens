@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { decodeProtectedHeader, importJWK, jwtVerify } from "jose";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Env } from "./env";
 import {
   database,
@@ -16,9 +16,10 @@ import {
 } from "./store";
 import * as s from "./schema";
 import { encryptToken, decryptToken } from "./crypto";
-import { sha256 } from "../shared/imports";
+import { sha256, redact } from "../shared/imports";
 import { cents } from "../shared/money";
 import { transactionInput } from "../shared/types";
+const LEGACY = "legacy:";
 const plaidAccount = z.object({
   account_id: z.string(),
   name: z.string(),
@@ -256,8 +257,79 @@ export async function syncItem(
       userId,
     );
     const providerAccounts = await provider.getAccounts(token);
+    const known = await db
+        .select()
+        .from(s.accounts)
+        .where(eq(s.accounts.userId, userId)),
+      disconnected = new Set(
+        (
+          await db
+            .select({ id: s.plaidItems.id })
+            .from(s.plaidItems)
+            .where(
+              and(
+                eq(s.plaidItems.userId, userId),
+                eq(s.plaidItems.status, "disconnected"),
+              ),
+            )
+        ).map((i) => i.id),
+      );
     for (const a of providerAccounts) {
       if (a.balances.iso_currency_code !== "USD") continue;
+      // Reconnecting a bank issues new provider IDs. Reuse the kept account so its history is not counted twice.
+      const previous = known.filter(
+        (k) =>
+          !k.active &&
+          k.source === "plaid" &&
+          !!k.plaidItemId &&
+          disconnected.has(k.plaidItemId) &&
+          !!a.mask &&
+          k.mask === a.mask &&
+          k.type === a.type &&
+          k.institution === item.institution,
+      );
+      if (
+        !known.some((k) => k.plaidAccountId === a.account_id) &&
+        previous.length === 1
+      ) {
+        const old = previous[0],
+          inAccount = sql`(select id from transactions where account_id = ${old.id} and user_id = ${userId})`;
+        await batch(db, [
+          db
+            .update(s.sources)
+            .set({ sourceId: sql`${LEGACY} || ${s.sources.sourceId}` })
+            .where(
+              and(
+                eq(s.sources.userId, userId),
+                eq(s.sources.sourceType, "plaid"),
+                sql`${s.sources.transactionId} in ${inAccount}`,
+                sql`${s.sources.sourceId} not like ${LEGACY + "%"}`,
+              ),
+            ),
+          db
+            .update(s.transactions)
+            .set({ sourceId: sql`${LEGACY} || ${s.transactions.sourceId}` })
+            .where(
+              and(
+                eq(s.transactions.userId, userId),
+                eq(s.transactions.accountId, old.id),
+                eq(s.transactions.sourceType, "plaid"),
+                sql`${s.transactions.sourceId} not like ${LEGACY + "%"}`,
+              ),
+            ),
+          db
+            .update(s.accounts)
+            .set({
+              plaidItemId: item.id,
+              plaidAccountId: a.account_id,
+              name: a.name,
+              active: true,
+            })
+            .where(eq(s.accounts.id, old.id)),
+        ]);
+        old.active = true;
+        continue;
+      }
       await db
         .insert(s.accounts)
         .values({
@@ -292,9 +364,32 @@ export async function syncItem(
           .where(eq(s.accounts.id, a.id));
     const changes = await provider.syncTransactions(token, item.cursor);
     const context = await ingestionContext(db, userId);
+    const legacyClaimed = new Set<string>();
     for (const t of [...changes.added, ...changes.modified]) {
       const account = accounts.find((a) => a.plaidAccountId === t.account_id);
       if (!account || t.iso_currency_code !== "USD") continue;
+      // A row kept from the previous connection is the same purchase under an old provider ID.
+      const legacy =
+        t.pending_transaction_id ||
+        context.sources.some(
+          (p) => p.sourceType === "plaid" && p.sourceId === t.transaction_id,
+        )
+          ? undefined
+          : context.transactions.find(
+              (x) =>
+                x.accountId === account.id &&
+                x.sourceType === "plaid" &&
+                !!x.sourceId?.startsWith(LEGACY) &&
+                !legacyClaimed.has(x.id) &&
+                !x.removed &&
+                !x.duplicateOf &&
+                x.date === t.date &&
+                x.pending === t.pending &&
+                x.amountCents === Math.abs(cents(String(t.amount))) &&
+                x.direction === (t.amount < 0 ? "credit" : "debit") &&
+                x.description === redact(t.name),
+            );
+      if (legacy) legacyClaimed.add(legacy.id);
       const primary = t.personal_finance_category?.primary,
         detailed = t.personal_finance_category?.detailed ?? "";
       const type =
@@ -322,7 +417,11 @@ export async function syncItem(
           sourceId: t.transaction_id,
           confidence: 1,
         }),
-        { pendingId: t.pending_transaction_id ?? undefined, context },
+        {
+          pendingId:
+            t.pending_transaction_id ?? legacy?.sourceId ?? undefined,
+          context,
+        },
       );
     }
     await flushIngestion(db, context);
