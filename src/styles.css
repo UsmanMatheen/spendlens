@@ -1374,6 +1374,38 @@ main {
   border-bottom-color: var(--green);
   font-weight: 600;
 }
+/* Stacked tab panels: the tallest panel sets the height, inactive panels are hidden. */
+.tab-panels {
+  display: grid;
+}
+.tab-panels > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.tab-panels > .inactive {
+  visibility: hidden;
+}
+.advanced {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.advanced summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  width: fit-content;
+}
+.advanced[open] summary {
+  margin-bottom: 16px;
+}
+.advanced .detail-list {
+  margin-bottom: 18px;
+}
+.advanced label {
+  margin-bottom: 12px;
+}
 .tabs.large {
   padding: 0;
   margin-bottom: 24px;

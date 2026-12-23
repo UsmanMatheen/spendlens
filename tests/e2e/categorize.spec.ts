@@ -34,14 +34,14 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
   await expect(starbucksRow.getByText("Coffee", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /^Starbucks/ }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Source & evidence" }).click();
+  await dialog.getByRole("tab", { name: "Source & evidence" }).click();
   await expect(dialog.getByText("STARBUCKS STORE 1001")).toBeVisible();
   await expect(
     dialog.getByText(/SpendLens keywords · \d+% confidence/),
   ).toBeVisible();
 
   // Correct it and remember the choice.
-  await dialog.getByRole("button", { name: "Details & share" }).click();
+  await dialog.getByRole("tab", { name: "Details & share" }).click();
   await dialog
     .getByLabel("Category", { exact: true })
     .selectOption("Restaurants");
@@ -54,7 +54,7 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
 
   // The evidence now credits the user.
   await page.getByRole("button", { name: /^Starbucks/ }).click();
-  await dialog.getByRole("button", { name: "Source & evidence" }).click();
+  await dialog.getByRole("tab", { name: "Source & evidence" }).click();
   await expect(dialog.getByText(/Your choice · 100% confidence/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -77,7 +77,7 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
     .getByRole("button", { name: /^Starbucks/ })
     .first()
     .click();
-  await dialog.getByRole("button", { name: "Source & evidence" }).click();
+  await dialog.getByRole("tab", { name: "Source & evidence" }).click();
   await expect(dialog.getByText("STARBUCKS STORE 3003")).toBeVisible();
   await expect(dialog.getByText(/Your learned rule/)).toBeVisible();
   await page.keyboard.press("Escape");

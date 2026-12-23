@@ -1,5 +1,5 @@
 import { TransactionList } from "./transaction-list";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import {
@@ -11,6 +11,10 @@ import {
   SlidersHorizontal,
   Check,
   Link2,
+  Landmark,
+  PencilLine,
+  FileText,
+  Image as ImageIcon,
   Download,
 } from "lucide-react";
 import { useData, useAction, send, type TransactionPage } from "./api";
@@ -27,6 +31,7 @@ import {
   categories,
   type Transaction,
   type Split,
+  type Source,
   typeSchema,
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
@@ -77,6 +82,60 @@ function readableBankCategory(label: string): string {
     ? sentence(primary) + " · " + sentence(detail)
     : sentence(primary);
 }
+const documentSources = new Set(["csv", "pdf", "screenshot", "receipt"]);
+/** Plain-language description of where a ledger row came from. */
+function describeSource(s: Source): {
+  icon: typeof Link2;
+  title: string;
+  detail: string;
+} {
+  const page = s.page ? " · page " + s.page : "";
+  switch (s.sourceType) {
+    case "manual":
+      return {
+        icon: PencilLine,
+        title: "Added manually",
+        detail: "Entered in SpendLens",
+      };
+    case "plaid":
+      return {
+        icon: Landmark,
+        title: "Synced from your bank",
+        detail: "Through your Plaid connection",
+      };
+    case "csv":
+      return {
+        icon: FileText,
+        title: s.filename ?? "CSV statement",
+        detail: "Imported from a CSV statement",
+      };
+    case "pdf":
+      return {
+        icon: FileText,
+        title: s.filename ?? "PDF statement",
+        detail: "Imported from a PDF statement" + page,
+      };
+    case "screenshot":
+      return {
+        icon: ImageIcon,
+        title: s.filename ?? "Screenshot",
+        detail: "Read from a statement screenshot" + page,
+      };
+    case "receipt":
+      return {
+        icon: ImageIcon,
+        title: s.filename ?? "Receipt",
+        detail: "Read from a receipt photo",
+      };
+    default:
+      return {
+        icon: Link2,
+        title: s.filename ?? s.sourceType,
+        detail: s.sourceType + page,
+      };
+  }
+}
+const tabOrder = ["details", "source"] as const;
 export function Transactions({ review = false }: { review?: boolean }) {
   const { month, account, openAdd } = useApp(),
     [params, setParams] = useSearchParams(),
@@ -450,8 +509,37 @@ function TransactionForm({
   }
   return (
     <>
-      <div className="tabs">
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label="Transaction sections"
+        onKeyDown={(e) => {
+          // Arrow keys, Home and End move between tabs, as in the WAI-ARIA tabs pattern.
+          const keys: readonly string[] = t ? tabOrder : ["details"];
+          const i = keys.indexOf(tab);
+          const next =
+            e.key === "ArrowRight"
+              ? keys[(i + 1) % keys.length]
+              : e.key === "ArrowLeft"
+                ? keys[(i - 1 + keys.length) % keys.length]
+                : e.key === "Home"
+                  ? keys[0]
+                  : e.key === "End"
+                    ? keys[keys.length - 1]
+                    : null;
+          if (!next) return;
+          e.preventDefault();
+          setTab(next);
+          document.getElementById("tx-tab-" + next)?.focus();
+        }}
+      >
         <button
+          type="button"
+          role="tab"
+          id="tx-tab-details"
+          aria-selected={tab === "details"}
+          aria-controls="tx-panel-details"
+          tabIndex={tab === "details" ? 0 : -1}
           className={tab === "details" ? "active" : ""}
           onClick={() => setTab("details")}
         >
@@ -459,6 +547,12 @@ function TransactionForm({
         </button>
         {t && (
           <button
+            type="button"
+            role="tab"
+            id="tx-tab-source"
+            aria-selected={tab === "source"}
+            aria-controls="tx-panel-source"
+            tabIndex={tab === "source" ? 0 : -1}
             className={tab === "source" ? "active" : ""}
             onClick={() => setTab("source")}
           >
@@ -466,63 +560,94 @@ function TransactionForm({
           </button>
         )}
       </div>
-      {tab === "source" && t ? (
-        <div className="modal-body">
-          <dl className="detail-list">
-            <dt>Original description</dt>
-            <dd>{t.description}</dd>
-            <dt>Classification</dt>
-            <dd>
-              {sourceLabels[t.classificationSource] ?? t.classificationSource} ·{" "}
-              {Math.round(t.confidence * 100)}% confidence
-            </dd>
-            {t.bankCategory && (
-              <>
-                <dt>Bank said</dt>
-                <dd title={t.bankCategory}>
-                  {readableBankCategory(t.bankCategory)}
-                </dd>
-              </>
-            )}
-            <dt>Ledger ID</dt>
-            <dd className="mono">{t.id}</dd>
-          </dl>
-          {t.sources?.map((s) => (
-            <div className="source-card" key={s.id}>
-              <Link2 size={18} />
-              <div>
-                <strong>{s.filename ?? s.sourceType}</strong>
-                <small>
-                  {s.page ? "Page " + s.page + " · " : ""}
-                  {s.sourceType} · {Math.round(s.confidence * 100)}% extraction
-                  confidence
-                </small>
-              </div>
-            </div>
-          ))}
-          <p className="help-text">
-            Original documents are discarded after extraction. This provenance
-            stays attached to the canonical transaction.
-          </p>
-          <label>
-            Merge into another transaction
-            <input
-              placeholder="Canonical transaction ID"
-              value={mergeId}
-              onChange={(e) => setMergeId(e.target.value)}
-            />
-          </label>
-          <button
-            className="button secondary"
-            disabled={!mergeId || merge.isPending}
-            onClick={() => merge.mutate(undefined, { onSuccess: onClose })}
+      {/* Both panels stay mounted and share one grid cell, so the dialog keeps its height
+          when switching tabs and unsaved edits survive a look at the source. */}
+      <div className="tab-panels">
+        {t && (
+          <div
+            className={"modal-body" + (tab === "source" ? "" : " inactive")}
+            role="tabpanel"
+            id="tx-panel-source"
+            aria-labelledby="tx-tab-source"
+            inert={tab !== "source"}
           >
-            Merge duplicate
-          </button>
-        </div>
-      ) : (
+            <dl className="detail-list">
+              <dt>Original description</dt>
+              <dd>{t.description}</dd>
+              <dt>Classification</dt>
+              <dd>
+                {sourceLabels[t.classificationSource] ?? t.classificationSource}{" "}
+                · {Math.round(t.confidence * 100)}% confidence
+              </dd>
+              {t.bankCategory && (
+                <>
+                  <dt>Bank said</dt>
+                  <dd title={t.bankCategory}>
+                    {readableBankCategory(t.bankCategory)}
+                  </dd>
+                </>
+              )}
+            </dl>
+            {t.sources?.map((s) => {
+              const d = describeSource(s);
+              return (
+                <div className="source-card" key={s.id}>
+                  <d.icon size={18} />
+                  <div>
+                    <strong>{d.title}</strong>
+                    <small>{d.detail}</small>
+                  </div>
+                </div>
+              );
+            })}
+            {t.sources?.some((s) => documentSources.has(s.sourceType)) && (
+              <p className="help-text">
+                Original documents are discarded after extraction. Where each
+                row came from stays attached to it.
+              </p>
+            )}
+            <details className="advanced">
+              <summary>Advanced</summary>
+              <dl className="detail-list">
+                <dt>Ledger ID</dt>
+                <dd className="mono">{t.id}</dd>
+                {t.sources
+                  ?.filter((s) => s.sourceType !== "manual")
+                  .map((s) => (
+                    <Fragment key={s.id}>
+                      <dt>Extraction</dt>
+                      <dd>
+                        {s.sourceType} · {Math.round(s.confidence * 100)}%
+                        confidence
+                      </dd>
+                    </Fragment>
+                  ))}
+              </dl>
+              <label>
+                Merge into another transaction
+                <input
+                  placeholder="Ledger ID of the transaction to keep"
+                  value={mergeId}
+                  onChange={(e) => setMergeId(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!mergeId || merge.isPending}
+                onClick={() => merge.mutate(undefined, { onSuccess: onClose })}
+              >
+                Merge duplicate
+              </button>
+            </details>
+          </div>
+        )}
         <form
-          className="modal-body"
+          className={"modal-body" + (tab === "details" ? "" : " inactive")}
+          role="tabpanel"
+          id="tx-panel-details"
+          aria-labelledby="tx-tab-details"
+          inert={tab !== "details"}
           onSubmit={handleSubmit((data) => {
             setError("");
             try {
@@ -702,7 +827,7 @@ function TransactionForm({
             </p>
           )}
         </form>
-      )}
+      </div>
     </>
   );
 }
