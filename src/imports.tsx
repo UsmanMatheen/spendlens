@@ -76,6 +76,8 @@ export default function Imports() {
     [imageKind, setImageKind] = useState<"screenshot" | "receipt">(
       "screenshot",
     ),
+    // Which file the person is about to import; decides which reading option is shown.
+    [fileKind, setFileKind] = useState<"csv" | "pdf" | "image">("csv"),
     [queued, setQueued] = useState(0),
     queue = useRef<File[]>([]),
     input = useRef<HTMLInputElement>(null);
@@ -116,11 +118,13 @@ export default function Imports() {
       let rows: TransactionInput[] = [],
         sourceType: "csv" | "pdf" | "screenshot" | "receipt" = "csv";
       if (/\.csv$/i.test(file.name)) {
+        setFileKind("csv");
         const parsed = parseCSV(await file.text(), account, convention);
         if (parsed.errors.length)
           throw new Error(parsed.errors.slice(0, 5).join("\n"));
         rows = parsed.rows;
       } else if (/\.pdf$/i.test(file.name)) {
+        setFileKind("pdf");
         sourceType = "pdf";
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -204,6 +208,7 @@ export default function Imports() {
           await loadingTask.destroy();
         }
       } else if (/\.(png|jpe?g)$/i.test(file.name)) {
+        setFileKind("image");
         sourceType = imageKind;
         const form = new FormData();
         form.set("file", file);
@@ -311,43 +316,62 @@ export default function Imports() {
                 </select>
               </label>
               <label>
-                CSV amount convention
+                File type
                 <select
-                  value={convention}
+                  value={fileKind}
                   onChange={(e) =>
-                    setConvention(e.target.value as typeof convention)
+                    setFileKind(e.target.value as typeof fileKind)
                   }
                 >
-                  <option value="positive-expense">
-                    Positive amounts are expenses
-                  </option>
-                  <option value="negative-expense">
-                    Negative amounts are expenses
-                  </option>
+                  <option value="csv">CSV export</option>
+                  <option value="pdf">PDF statement</option>
+                  <option value="image">Screenshot or receipt</option>
                 </select>
               </label>
-              <label>
-                Statement year
-                <input
-                  type="number"
-                  min={2000}
-                  max={2100}
-                  value={year}
-                  onChange={(e) => setYear(Number(e.target.value))}
-                />
-              </label>
-              <label>
-                Image type
-                <select
-                  value={imageKind}
-                  onChange={(e) =>
-                    setImageKind(e.target.value as typeof imageKind)
-                  }
-                >
-                  <option value="screenshot">Statement screenshot</option>
-                  <option value="receipt">Receipt</option>
-                </select>
-              </label>
+              {fileKind === "csv" && (
+                <label>
+                  CSV amount convention
+                  <select
+                    value={convention}
+                    onChange={(e) =>
+                      setConvention(e.target.value as typeof convention)
+                    }
+                  >
+                    <option value="positive-expense">
+                      Positive amounts are expenses
+                    </option>
+                    <option value="negative-expense">
+                      Negative amounts are expenses
+                    </option>
+                  </select>
+                </label>
+              )}
+              {fileKind === "pdf" && (
+                <label>
+                  Statement year
+                  <input
+                    type="number"
+                    min={2000}
+                    max={2100}
+                    value={year}
+                    onChange={(e) => setYear(Number(e.target.value))}
+                  />
+                </label>
+              )}
+              {fileKind === "image" && (
+                <label>
+                  Image type
+                  <select
+                    value={imageKind}
+                    onChange={(e) =>
+                      setImageKind(e.target.value as typeof imageKind)
+                    }
+                  >
+                    <option value="screenshot">Statement screenshot</option>
+                    <option value="receipt">Receipt</option>
+                  </select>
+                </label>
+              )}
             </div>
             <button
               className={"dropzone " + (busy ? "processing" : "")}
@@ -525,78 +549,104 @@ export default function Imports() {
               </p>
             )}
             <div className="preview-rows">
-              {preview.rows.map((r, i) => (
-                <div key={i}>
-                  <input
-                    aria-label={`Row ${i + 1} date`}
-                    type="date"
-                    value={r.date}
-                    onChange={(e) =>
-                      setPreview({
-                        ...preview,
-                        rows: preview.rows.map((row, j) =>
-                          j === i ? { ...row, date: e.target.value } : row,
-                        ),
-                      })
-                    }
-                  />
-                  <input
-                    aria-label={`Row ${i + 1} description`}
-                    value={r.description}
-                    onChange={(e) =>
-                      setPreview({
-                        ...preview,
-                        rows: preview.rows.map((row, j) =>
-                          j === i
-                            ? { ...row, description: e.target.value }
-                            : row,
-                        ),
-                      })
-                    }
-                  />
-                  <input
-                    aria-label={`Row ${i + 1} amount`}
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={(r.amountCents / 100).toFixed(2)}
-                    onChange={(e) => {
-                      try {
-                        setPreview({
-                          ...preview,
-                          rows: preview.rows.map((row, j) =>
-                            j === i
-                              ? { ...row, amountCents: cents(e.target.value) }
-                              : row,
-                          ),
-                        });
-                      } catch {
-                        /* Wait for a complete monetary value. */
-                      }
-                    }}
-                  />
-                  <select
-                    aria-label={`Row ${i + 1} direction`}
-                    value={r.direction}
-                    onChange={(e) =>
-                      setPreview({
-                        ...preview,
-                        rows: preview.rows.map((row, j) =>
-                          j === i
-                            ? {
-                                ...row,
-                                direction: e.target.value as "debit" | "credit",
-                              }
-                            : row,
-                        ),
-                      })
-                    }
-                  >
-                    <option value="debit">Debit</option>
-                    <option value="credit">Credit</option>
-                  </select>
-                </div>
-              ))}
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Description</th>
+                    <th scope="col">Amount ($)</th>
+                    <th scope="col">Direction</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.rows.map((r, i) => (
+                    <tr key={i}>
+                      <td>
+                        <input
+                          aria-label={`Row ${i + 1} date`}
+                          type="date"
+                          value={r.date}
+                          onChange={(e) =>
+                            setPreview({
+                              ...preview,
+                              rows: preview.rows.map((row, j) =>
+                                j === i
+                                  ? { ...row, date: e.target.value }
+                                  : row,
+                              ),
+                            })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Row ${i + 1} description`}
+                          value={r.description}
+                          onChange={(e) =>
+                            setPreview({
+                              ...preview,
+                              rows: preview.rows.map((row, j) =>
+                                j === i
+                                  ? { ...row, description: e.target.value }
+                                  : row,
+                              ),
+                            })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Row ${i + 1} amount`}
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={(r.amountCents / 100).toFixed(2)}
+                          onChange={(e) => {
+                            try {
+                              setPreview({
+                                ...preview,
+                                rows: preview.rows.map((row, j) =>
+                                  j === i
+                                    ? {
+                                        ...row,
+                                        amountCents: cents(e.target.value),
+                                      }
+                                    : row,
+                                ),
+                              });
+                            } catch {
+                              /* Wait for a complete monetary value. */
+                            }
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Row ${i + 1} direction`}
+                          value={r.direction}
+                          onChange={(e) =>
+                            setPreview({
+                              ...preview,
+                              rows: preview.rows.map((row, j) =>
+                                j === i
+                                  ? {
+                                      ...row,
+                                      direction: e.target.value as
+                                        "debit" | "credit",
+                                    }
+                                  : row,
+                              ),
+                            })
+                          }
+                        >
+                          <option value="debit">Debit</option>
+                          <option value="credit">Credit</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             <div className="form-actions">
               <button

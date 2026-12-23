@@ -1638,6 +1638,10 @@ main {
   gap: 16px;
   margin-bottom: 22px;
 }
+.import-options select,
+.import-options input {
+  width: 100%;
+}
 .dropzone {
   display: flex;
   flex-direction: column;
@@ -1801,10 +1805,39 @@ main {
   gap: 8px;
   margin: 20px 0;
 }
-.preview-rows > div {
-  display: grid;
-  grid-template-columns: 125px minmax(100px, 1fr) 90px 80px;
-  gap: 6px;
+.preview-rows table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 6px 0;
+  margin: 0 -6px;
+}
+.preview-rows th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 0 0 8px;
+}
+.preview-rows td {
+  padding: 0 0 8px;
+}
+.preview-rows td input,
+.preview-rows td select {
+  width: 100%;
+}
+.preview-rows th:nth-child(1) {
+  width: 130px;
+}
+.preview-rows th:nth-child(3) {
+  width: 95px;
+}
+.preview-rows th:nth-child(4) {
+  width: 85px;
 }
 .preview-rows input,
 .preview-rows select {
@@ -3208,7 +3241,7 @@ main {
     display: none;
   }
   .import-options {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .import-options label:first-child {
     grid-column: 1/-1;
@@ -3559,8 +3592,25 @@ main {
     font-size: 11px;
     padding: 9px 8px;
   }
-  .preview-rows > div {
+  /* Phones: each row becomes a small two-column card; headers move into the labels. */
+  .preview-rows thead {
+    display: none;
+  }
+  .preview-rows table,
+  .preview-rows tbody {
+    display: block;
+    margin: 0;
+  }
+  .preview-rows tr {
+    display: grid;
     grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 10px;
+  }
+  .preview-rows td {
+    padding: 0;
   }
   .reconciliation-metrics {
     gap: 7px;
