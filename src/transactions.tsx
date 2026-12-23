@@ -88,7 +88,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
     from = params.get("from") ?? month + "-01",
     to = params.get("to") ?? month + "-" + monthDays(month);
   const query = useData<TransactionPage>(
-    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : { from, to }), ...(params.get("account") || account ? { account: params.get("account") || account } : {}) })}`,
+    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
   );
   const bulk = useAction(
     (changes: unknown) =>

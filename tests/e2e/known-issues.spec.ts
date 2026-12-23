@@ -26,7 +26,7 @@ test("review inbox dot only shows when something needs review", async ({
 
 // Confusing: the overview says "N transactions need review" for the selected month,
 // while the Review inbox lists every month, so the two numbers disagree.
-test.fixme("overview review count matches the review inbox", async ({
+test("overview review count matches the review inbox", async ({
   page,
 }) => {
   await signUp(page, "QA Count", "cnt");

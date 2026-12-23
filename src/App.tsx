@@ -483,46 +483,49 @@ export default function App() {
                 , {session.user.name.split(" ")[0]}{" "}
                 <span className="greeting-dot">✳</span>
               </span>
-              <div className="period-controls">
-                <select
-                  aria-label="Filter by account"
-                  value={account}
-                  onChange={(e) => setAccount(e.target.value)}
-                >
-                  <option value="">All accounts</option>
-                  {data.accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-                <div className="month-control">
-                  <button
-                    aria-label="Previous month"
-                    onClick={() => setMonth(shiftMonth(month, -1))}
+              {/* The Review inbox covers every month and account, so the pickers would do nothing there. */}
+              {location.pathname !== "/review" && (
+                <div className="period-controls">
+                  <select
+                    aria-label="Filter by account"
+                    value={account}
+                    onChange={(e) => setAccount(e.target.value)}
                   >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <label className="month-picker">
-                    <span>{monthLabel}</span>
-                    <input
-                      aria-label="Month"
-                      type="month"
-                      value={month}
-                      onChange={(e) => {
-                        if (e.target.value) setMonth(e.target.value);
-                      }}
-                    />
-                  </label>
-                  <button
-                    aria-label="Next month"
-                    disabled={month >= iso(new Date()).slice(0, 7)}
-                    onClick={() => setMonth(shiftMonth(month, 1))}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
+                    <option value="">All accounts</option>
+                    {data.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="month-control">
+                    <button
+                      aria-label="Previous month"
+                      onClick={() => setMonth(shiftMonth(month, -1))}
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <label className="month-picker">
+                      <span>{monthLabel}</span>
+                      <input
+                        aria-label="Month"
+                        type="month"
+                        value={month}
+                        onChange={(e) => {
+                          if (e.target.value) setMonth(e.target.value);
+                        }}
+                      />
+                    </label>
+                    <button
+                      aria-label="Next month"
+                      disabled={month >= iso(new Date()).slice(0, 7)}
+                      onClick={() => setMonth(shiftMonth(month, 1))}
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             {!data.preferences.onboarded && (
               <section className="onboarding">

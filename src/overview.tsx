@@ -22,7 +22,7 @@ import {
   SlidersHorizontal,
   Landmark,
 } from "lucide-react";
-import { useData, type TransactionPage } from "./api";
+import { useData, useReviewCount, type TransactionPage } from "./api";
 import {
   Card,
   Metric,
@@ -59,7 +59,9 @@ export default function Overview() {
   const { month, account, includePending, setIncludePending, bootstrap } =
       useApp(),
     query = useAnalytics(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    // All months, like the Review inbox, not just the selected month.
+    reviewCount = useReviewCount() ?? 0;
   const recent = useData<TransactionPage>(
     `/transactions?from=${month}-01&to=${month}-31&size=5${account ? "&account=" + account : ""}`.replace(
       `${month}-31`,
@@ -444,14 +446,16 @@ export default function Overview() {
             <Landmark size={17} />
             <p>
               Your picture is only as complete as your data.{" "}
-              {a.reviewCount
-                ? `${a.reviewCount} transaction${a.reviewCount === 1 ? "" : "s"} need review. `
+              {reviewCount
+                ? reviewCount === 1
+                  ? "1 transaction needs review. "
+                  : `${reviewCount} transactions need review. `
                 : ""}
               Account connections and statement imports may not include every
               transaction.
             </p>
-            <Link to={a.reviewCount ? "/review" : "/accounts"}>
-              {a.reviewCount ? "Review now" : "View accounts"}{" "}
+            <Link to={reviewCount ? "/review" : "/accounts"}>
+              {reviewCount ? "Review now" : "View accounts"}{" "}
               <ArrowRight size={14} />
             </Link>
           </div>
