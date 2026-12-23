@@ -1,12 +1,84 @@
-import type { categories } from "./types";
+import type { categories, typeSchema } from "./types";
+import type { z } from "zod";
 type Category = (typeof categories)[number];
+type TxType = z.infer<typeof typeSchema>;
+
+/**
+ * What the bank or Plaid said about a transaction.
+ * `label` is their raw code or text, kept on the transaction so the mapping can be audited
+ * or changed later without re-syncing. `category` is that label mapped to SpendLens.
+ */
 export interface BankCategory {
-  category: Category;
-  /** How sure the bank or Plaid is. High values outrank the app's keyword rules. */
+  label: string;
+  category?: Category;
+  /** How sure the bank or Plaid is. 0.9 and up outranks the app's keywords. */
   confidence: number;
 }
-// Plaid personal finance category (detailed codes), mapped to SpendLens categories.
-const plaidDetailed: Record<string, Category> = {
+
+/**
+ * Families of related categories. Inside one family a keyword match is more specific than a
+ * bank category (Plaid says "TV and movies", the keyword knows Netflix is Streaming), so the
+ * keyword refines it. Across families the confident bank category wins.
+ */
+const families: Record<string, readonly Category[]> = {
+  food: [
+    "Groceries",
+    "Meat & Seafood",
+    "Restaurants",
+    "Fast Food",
+    "Coffee",
+    "Delivery",
+    "Snacks",
+    "Work Food",
+  ],
+  transport: [
+    "Gas",
+    "Parking",
+    "Tolls",
+    "Ride Share",
+    "Public Transit",
+    "Vehicle Maintenance",
+    "Vehicle Insurance",
+  ],
+  home: [
+    "Rent",
+    "Electricity",
+    "Gas Utility",
+    "Water",
+    "Internet",
+    "Phone",
+    "Home Supplies",
+  ],
+  entertainment: [
+    "Movies",
+    "Events",
+    "Gaming",
+    "Streaming",
+    "Recreation",
+    "Subscriptions",
+  ],
+  shopping: [
+    "Amazon",
+    "Clothing",
+    "Electronics",
+    "Personal Items",
+    "Household",
+  ],
+  health: ["Gym", "Pharmacy", "Medical", "Dental", "Personal Care"],
+};
+export function sameFamily(a: string, b: string): boolean {
+  return Object.values(families).some(
+    (f) => f.includes(a as Category) && f.includes(b as Category),
+  );
+}
+
+/**
+ * Plaid personal finance categories, detailed code to SpendLens category. Covers PFCv2,
+ * which SpendLens requests and which is a superset of PFCv1.
+ * Every Plaid code is either here or in `plaidUnmapped`; a test checks this against
+ * Plaid's published taxonomy so a new code is never silently ignored.
+ */
+export const plaidDetailed: Record<string, Category> = {
   FOOD_AND_DRINK_GROCERIES: "Groceries",
   FOOD_AND_DRINK_FAST_FOOD: "Fast Food",
   FOOD_AND_DRINK_RESTAURANT: "Restaurants",
@@ -22,6 +94,7 @@ const plaidDetailed: Record<string, Category> = {
   TRANSPORTATION_BIKES_AND_SCOOTERS: "Public Transit",
   GENERAL_SERVICES_AUTOMOTIVE: "Vehicle Maintenance",
   RENT_AND_UTILITIES_RENT: "Rent",
+  LOAN_PAYMENTS_MORTGAGE_PAYMENT: "Rent",
   RENT_AND_UTILITIES_GAS_AND_ELECTRICITY: "Electricity",
   RENT_AND_UTILITIES_INTERNET_AND_CABLE: "Internet",
   RENT_AND_UTILITIES_TELEPHONE: "Phone",
@@ -73,12 +146,81 @@ const plaidDetailed: Record<string, Category> = {
   TRAVEL_LODGING: "Travel",
   TRAVEL_RENTAL_CARS: "Travel",
   TRAVEL_OTHER_TRAVEL: "Travel",
+  BANK_FEES_ATM_FEES: "Fees & Interest",
+  BANK_FEES_FOREIGN_TRANSACTION_FEES: "Fees & Interest",
+  BANK_FEES_INSUFFICIENT_FUNDS: "Fees & Interest",
+  BANK_FEES_INTEREST_CHARGE: "Fees & Interest",
+  BANK_FEES_OVERDRAFT_FEES: "Fees & Interest",
+  BANK_FEES_OTHER_BANK_FEES: "Fees & Interest",
+  BANK_FEES_LATE_FEES: "Fees & Interest",
+  BANK_FEES_CASH_ADVANCE: "Fees & Interest",
 };
-// Used when the detailed code is new or unmapped.
+/**
+ * Plaid codes with no SpendLens spending category, on purpose. Income, transfers and card
+ * payments are not spending: their transaction type decides how they count. The rest are too
+ * broad to guess, so they go to review instead of a wrong category.
+ */
+export const plaidUnmapped = new Set([
+  "INCOME_DIVIDENDS",
+  "INCOME_INTEREST_EARNED",
+  "INCOME_RETIREMENT_PENSION",
+  "INCOME_TAX_REFUND",
+  "INCOME_UNEMPLOYMENT",
+  "INCOME_WAGES",
+  "INCOME_OTHER_INCOME",
+  "INCOME_CHILD_SUPPORT",
+  "INCOME_CONTRACTOR",
+  "INCOME_GIG_ECONOMY",
+  "INCOME_LONG_TERM_DISABILITY",
+  "INCOME_MILITARY",
+  "INCOME_RENTAL",
+  "INCOME_SALARY",
+  "INCOME_OTHER",
+  "LOAN_DISBURSEMENTS_AUTO",
+  "LOAN_DISBURSEMENTS_CASH_ADVANCES",
+  "LOAN_DISBURSEMENTS_EWA",
+  "LOAN_DISBURSEMENTS_MORTGAGE",
+  "LOAN_DISBURSEMENTS_PERSONAL",
+  "LOAN_DISBURSEMENTS_STUDENT",
+  "LOAN_DISBURSEMENTS_OTHER_DISBURSEMENT",
+  "LOAN_PAYMENTS_BNPL",
+  "LOAN_PAYMENTS_CASH_ADVANCES",
+  "LOAN_PAYMENTS_EWA",
+  "TRANSFER_IN_TRANSFER_IN_FROM_APPS",
+  "TRANSFER_IN_WIRE",
+  "TRANSFER_OUT_CRYPTO",
+  "TRANSFER_OUT_TRANSFER_OUT_FROM_APPS",
+  "TRANSFER_OUT_WIRE",
+  "OTHER_OTHER",
+  "TRANSFER_IN_CASH_ADVANCES_AND_LOANS",
+  "TRANSFER_IN_DEPOSIT",
+  "TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS",
+  "TRANSFER_IN_SAVINGS",
+  "TRANSFER_IN_ACCOUNT_TRANSFER",
+  "TRANSFER_IN_OTHER_TRANSFER_IN",
+  "TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS",
+  "TRANSFER_OUT_SAVINGS",
+  "TRANSFER_OUT_WITHDRAWAL",
+  "TRANSFER_OUT_ACCOUNT_TRANSFER",
+  "TRANSFER_OUT_OTHER_TRANSFER_OUT",
+  "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
+  "LOAN_PAYMENTS_CAR_PAYMENT",
+  "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT",
+  "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT",
+  "LOAN_PAYMENTS_OTHER_PAYMENT",
+  "GENERAL_SERVICES_ACCOUNTING_AND_FINANCIAL_PLANNING",
+  "GENERAL_SERVICES_CONSULTING_AND_LEGAL",
+  "GENERAL_SERVICES_OTHER_GENERAL_SERVICES",
+  "GOVERNMENT_AND_NON_PROFIT_GOVERNMENT_DEPARTMENTS_AND_AGENCIES",
+  "GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT",
+  "GOVERNMENT_AND_NON_PROFIT_OTHER_GOVERNMENT_AND_NON_PROFIT",
+  "TRANSPORTATION_OTHER_TRANSPORTATION",
+  "RENT_AND_UTILITIES_OTHER_UTILITIES",
+]);
+// Only for a code Plaid adds after this table was written. Ambiguous families
+// (transportation, rent and utilities) are left out so they go to review.
 const plaidPrimary: Record<string, Category> = {
   FOOD_AND_DRINK: "Restaurants",
-  TRANSPORTATION: "Public Transit",
-  RENT_AND_UTILITIES: "Electricity",
   ENTERTAINMENT: "Recreation",
   GENERAL_MERCHANDISE: "Personal Items",
   HOME_IMPROVEMENT: "Home Supplies",
@@ -93,23 +235,54 @@ const plaidConfidence: Record<string, number> = {
   MEDIUM: 0.75,
   LOW: 0.5,
 };
-export function fromPlaid(
-  category:
-    | { primary: string; detailed: string; confidence_level?: string | null }
-    | null
-    | undefined,
-): BankCategory | undefined {
+// Transfers between your own accounts, and loan money coming in. "Other", wire and app
+// transfers and cash withdrawals are left to the description: they may be money paid to someone else.
+const ownTransfers = new Set([
+  "TRANSFER_OUT_CRYPTO",
+  "TRANSFER_IN_ACCOUNT_TRANSFER",
+  "TRANSFER_OUT_ACCOUNT_TRANSFER",
+  "TRANSFER_IN_SAVINGS",
+  "TRANSFER_OUT_SAVINGS",
+  "TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS",
+  "TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS",
+  "TRANSFER_IN_CASH_ADVANCES_AND_LOANS",
+]);
+type PlaidCategory =
+  | { primary: string; detailed: string; confidence_level?: string | null }
+  | null
+  | undefined;
+
+/** The transaction type Plaid's category implies, or undefined to let the description decide. */
+export function plaidType(category: PlaidCategory): TxType | undefined {
   if (!category) return undefined;
-  const detailed = plaidDetailed[category.detailed];
-  const mapped = detailed ?? plaidPrimary[category.primary];
-  if (!mapped) return undefined;
-  // A primary-only match is a coarse guess, so it never outranks keywords.
+  const { primary, detailed } = category;
+  if (detailed === "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT")
+    return "credit_card_payment";
+  if (ownTransfers.has(detailed) || primary === "LOAN_DISBURSEMENTS")
+    return "internal_transfer";
+  if (primary === "INCOME") return "income";
+  if (detailed === "BANK_FEES_INTEREST_CHARGE") return "interest";
+  if (primary === "BANK_FEES") return "fee";
+  return undefined;
+}
+
+export function fromPlaid(category: PlaidCategory): BankCategory | undefined {
+  if (!category) return undefined;
   const level = plaidConfidence[category.confidence_level ?? ""] ?? 0.75;
+  const detailed = plaidDetailed[category.detailed];
+  if (detailed)
+    return { label: category.detailed, category: detailed, confidence: level };
+  const primary = plaidUnmapped.has(category.detailed)
+    ? undefined
+    : plaidPrimary[category.primary];
+  // A primary-only match is a coarse guess, so it never outranks keywords and goes to review.
   return {
-    category: mapped,
-    confidence: detailed ? level : Math.min(level, 0.6),
+    label: category.detailed,
+    category: primary,
+    confidence: primary ? Math.min(level, 0.6) : level,
   };
 }
+
 // Category labels common in bank and card CSV exports.
 const bankLabels: [RegExp, Category][] = [
   [/grocer|supermarket/i, "Groceries"],
@@ -149,9 +322,9 @@ const bankLabels: [RegExp, Category][] = [
 export function fromBankLabel(
   label: string | undefined,
 ): BankCategory | undefined {
-  const text = label?.trim();
+  const text = label?.trim().slice(0, 100);
   if (!text) return undefined;
   const match = bankLabels.find(([pattern]) => pattern.test(text));
   // Bank labels are broad (for example "Food & Drink"), so they do not outrank keyword rules.
-  return match ? { category: match[1], confidence: 0.75 } : undefined;
+  return { label: text, category: match?.[1], confidence: 0.75 };
 }

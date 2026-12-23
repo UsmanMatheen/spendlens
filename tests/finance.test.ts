@@ -8,7 +8,14 @@ import {
 } from "../shared/ledger";
 import { analyze, detectRecurring } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
-import { fromPlaid, fromBankLabel } from "../shared/categories";
+import {
+  fromPlaid,
+  fromBankLabel,
+  plaidType,
+  plaidDetailed,
+  plaidUnmapped,
+} from "../shared/categories";
+import { readFileSync } from "node:fs";
 import {
   transactionInput,
   type Transaction,
@@ -34,6 +41,7 @@ function tx(overrides: Partial<Transaction> = {}): Transaction {
     removed: false,
     review: false,
     reviewReason: null,
+    bankCategory: null,
     duplicateOf: null,
     confidence: 1,
     classificationSource: "keyword",
@@ -274,20 +282,37 @@ describe("category path", () => {
   };
   it("maps Plaid detailed codes, falls back to primary, and reads confidence", () => {
     expect(fromPlaid({ ...kfc, confidence_level: "VERY_HIGH" })).toEqual({
+      label: "FOOD_AND_DRINK_FAST_FOOD",
       category: "Fast Food",
       confidence: 0.95,
     });
     expect(
       fromPlaid({ primary: "TRAVEL", detailed: "TRAVEL_SOMETHING_NEW" }),
-    ).toEqual({ category: "Travel", confidence: 0.6 });
-    expect(fromPlaid({ primary: "INCOME", detailed: "INCOME_WAGES" })).toBe(
-      undefined,
-    );
+    ).toEqual({
+      label: "TRAVEL_SOMETHING_NEW",
+      category: "Travel",
+      confidence: 0.6,
+    });
+    // Income has no spending category, but the raw code is still kept.
+    expect(fromPlaid({ primary: "INCOME", detailed: "INCOME_WAGES" })).toEqual({
+      label: "INCOME_WAGES",
+      category: undefined,
+      confidence: 0.75,
+    });
+    // An ambiguous family is never guessed.
+    expect(
+      fromPlaid({ primary: "TRANSPORTATION", detailed: "TRANSPORTATION_NEW" })
+        ?.category,
+    ).toBe(undefined);
     expect(fromBankLabel("Food & Drink")?.category).toBe("Restaurants");
   });
   it("applies user, rule, confident bank, keyword, unsure bank, then review", () => {
     const bank = (confidence: number) => ({
-      bankCategory: { category: "Fast Food", confidence },
+      bankCategory: {
+        label: "FOOD_AND_DRINK_FAST_FOOD",
+        category: "Fast Food",
+        confidence,
+      },
     });
     const rules = [
       {
@@ -310,14 +335,45 @@ describe("category path", () => {
     expect(classify(row(bank(0.95)))).toMatchObject({
       category: "Fast Food",
       classificationSource: "bank",
+      bankCategory: "FOOD_AND_DRINK_FAST_FOOD",
       review: false,
     });
+    // Inside one family a keyword refines a confident bank category...
+    expect(
+      classify(
+        row({
+          description: "NETFLIX.COM",
+          bankCategory: {
+            label: "ENTERTAINMENT_TV_AND_MOVIES",
+            category: "Movies",
+            confidence: 0.95,
+          },
+        }),
+      ),
+    ).toMatchObject({ category: "Streaming", classificationSource: "keyword" });
+    // ...but across families the confident bank category wins over a keyword false match.
+    expect(
+      classify(
+        row({
+          description: "SHELL BEACH GRILL",
+          bankCategory: {
+            label: "FOOD_AND_DRINK_RESTAURANT",
+            category: "Restaurants",
+            confidence: 0.95,
+          },
+        }),
+      ),
+    ).toMatchObject({ category: "Restaurants", classificationSource: "bank" });
     // A keyword outranks an unsure bank category.
     expect(
       classify(
         row({
           description: "STARBUCKS 8391",
-          bankCategory: { category: "Restaurants", confidence: 0.75 },
+          bankCategory: {
+            label: "FOOD_AND_DRINK_RESTAURANT",
+            category: "Restaurants",
+            confidence: 0.75,
+          },
         }),
       ),
     ).toMatchObject({ category: "Coffee", classificationSource: "keyword" });
@@ -332,6 +388,65 @@ describe("category path", () => {
       review: true,
     });
   });
+  it("maps every code in Plaid's published taxonomy, or leaves it out on purpose", () => {
+    const codes = readFileSync(
+      new URL("./fixtures/plaid-pfc.txt", import.meta.url),
+      "utf8",
+    )
+      .split("\n")
+      .filter((l) => l && !l.startsWith("#"));
+    expect(codes.length).toBeGreaterThan(100);
+    const missing = codes.filter(
+      (c) => !(c in plaidDetailed) && !plaidUnmapped.has(c),
+    );
+    expect(missing).toEqual([]);
+    const both = Object.keys(plaidDetailed).filter((c) => plaidUnmapped.has(c));
+    expect(both).toEqual([]);
+    // No stale or misspelled codes in the tables.
+    const known = new Set(codes);
+    expect(
+      [...Object.keys(plaidDetailed), ...plaidUnmapped].filter(
+        (c) => !known.has(c),
+      ),
+    ).toEqual([]);
+  });
+  it("derives the transaction type from Plaid's category", () => {
+    const t = (detailed: string) =>
+      plaidType({ primary: detailed.split("_")[0], detailed });
+    expect(
+      plaidType({
+        primary: "LOAN_PAYMENTS",
+        detailed: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
+      }),
+    ).toBe("credit_card_payment");
+    expect(
+      plaidType({ primary: "TRANSFER_OUT", detailed: "TRANSFER_OUT_SAVINGS" }),
+    ).toBe("internal_transfer");
+    // Money sent to someone else may be spending, so the description decides.
+    expect(
+      plaidType({
+        primary: "TRANSFER_OUT",
+        detailed: "TRANSFER_OUT_OTHER_TRANSFER_OUT",
+      }),
+    ).toBe(undefined);
+    expect(t("INCOME_WAGES")).toBe("income");
+    expect(
+      plaidType({
+        primary: "BANK_FEES",
+        detailed: "BANK_FEES_INTEREST_CHARGE",
+      }),
+    ).toBe("interest");
+    expect(
+      plaidType({ primary: "BANK_FEES", detailed: "BANK_FEES_LATE_FEES" }),
+    ).toBe("fee");
+    expect(
+      plaidType({
+        primary: "LOAN_DISBURSEMENTS",
+        detailed: "LOAN_DISBURSEMENTS_AUTO",
+      }),
+    ).toBe("internal_transfer");
+    expect(plaidType({ ...kfc })).toBe(undefined);
+  });
   it("reads a Category column from bank CSV exports", () => {
     const p = parseCSV(
       "Date,Description,Amount,Category\n2026-12-01,TECTRA INC,12.00,Food & Drink",
@@ -341,6 +456,7 @@ describe("category path", () => {
     expect(classify(p.rows[0])).toMatchObject({
       category: "Restaurants",
       classificationSource: "bank",
+      bankCategory: "Food & Drink",
     });
   });
 });

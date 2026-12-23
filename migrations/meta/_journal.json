@@ -8,6 +8,13 @@
       "when": 1790301339145,
       "tag": "0000_last_ultragirl",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798045071474,
+      "tag": "0001_bank_category",
+      "breakpoints": true
     }
   ]
 }

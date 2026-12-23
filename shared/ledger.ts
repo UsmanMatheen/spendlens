@@ -1,5 +1,6 @@
 import type { Transaction, TransactionInput, Rule } from "./types";
 import { sum } from "./money";
+import { sameFamily } from "./categories";
 export const spendingTypes = new Set(["expense", "fee", "interest"]);
 export function spend(
   t: Transaction,
@@ -87,10 +88,17 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
   const rule = rules.find(
     (r) => r.active && r.pattern === merchant.toLowerCase(),
   );
-  // Category path, most trusted first: your choice, your learned rule, a confident bank
-  // category, the app's keywords, a less certain bank category, then Other for review.
+  // Category path, most trusted first (documented in AI_PIPELINE.md):
+  // 1 your choice, 2 your learned rule, 3 fees and interest, 4 a confident bank category
+  // (a keyword in the same family refines it), 5 the app's keywords, 6 a less certain bank
+  // category, 7 Other for non-spending types, 8 Other for review.
   // Optional AI suggestions happen later, on request, and always need your confirmation.
-  const bank = input.bankCategory,
+  const bank = input.bankCategory?.category
+      ? {
+          category: input.bankCategory.category,
+          confidence: input.bankCategory.confidence,
+        }
+      : undefined,
     keyword = keywords.find(([p]) => p.test(merchant + " " + d))?.[1];
   let category: string, source: string, certainty: number;
   if (input.category)
@@ -99,7 +107,10 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
   else if (type === "fee" || type === "interest")
     [category, source, certainty] = ["Fees & Interest", "keyword", 0.96];
   else if (bank && bank.confidence >= 0.9)
-    [category, source, certainty] = [bank.category, "bank", bank.confidence];
+    [category, source, certainty] =
+      keyword && sameFamily(keyword, bank.category)
+        ? [keyword, "keyword", 0.96]
+        : [bank.category, "bank", bank.confidence];
   else if (keyword) [category, source, certainty] = [keyword, "keyword", 0.96];
   else if (bank)
     [category, source, certainty] = [bank.category, "bank", bank.confidence];
@@ -113,6 +124,7 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
     category,
     confidence,
     classificationSource: source,
+    bankCategory: input.bankCategory?.label ?? null,
     review: confidence < 0.7,
     reviewReason:
       confidence < 0.7

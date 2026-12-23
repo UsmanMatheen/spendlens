@@ -88,9 +88,13 @@ export const transactionInput = z.object({
   direction: z.enum(["debit", "credit"]).default("debit"),
   type: typeSchema.optional(),
   category: categorySchema.optional(),
-  /** The bank's or Plaid's own category, already mapped. Never the user's choice. */
+  /** The bank's or Plaid's own category: raw label plus its SpendLens mapping. Never the user's choice. */
   bankCategory: z
-    .object({ category: categorySchema, confidence: z.number().min(0).max(1) })
+    .object({
+      label: z.string().trim().min(1).max(100),
+      category: categorySchema.optional(),
+      confidence: z.number().min(0).max(1),
+    })
     .optional(),
   pending: z.boolean().default(false),
   notes: z.string().max(2000).default(""),
@@ -137,6 +141,8 @@ export interface Transaction {
   duplicateOf: string | null;
   confidence: number;
   classificationSource: string;
+  /** Raw category from the bank or Plaid, for example FOOD_AND_DRINK_FAST_FOOD. */
+  bankCategory: string | null;
   sourceType: z.infer<typeof sourceSchema>;
   sourceId: string | null;
   notes: string;

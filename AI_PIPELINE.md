@@ -32,11 +32,15 @@ Each transaction's category comes from the first step that applies. The ledger r
 
 1. **Your choice:** a category you saved on the transaction.
 2. **Your learned rule:** a merchant you taught with "remember this".
-3. **Confident bank category:** Plaid's personal finance category at high or very high confidence (`shared/categories.ts` maps Plaid codes to SpendLens categories).
+3. **Confident bank category:** Plaid's personal finance category at high or very high confidence (`shared/categories.ts` maps Plaid codes to SpendLens categories). Inside one family (food, transport, home, entertainment, shopping, health) a keyword match refines it, for example Plaid's "TV and movies" becomes Streaming for Netflix. Across families the bank wins, so "Shell Beach Grill" stays a restaurant.
 4. **SpendLens keywords:** built-in merchant patterns.
 5. **Less certain bank category:** Plaid at medium or low confidence, a Plaid primary-only match, or a Category column in a bank CSV. Low confidence is flagged for review.
 6. **AI suggestion (optional):** on request only, described below; you confirm it.
 7. **Other:** flagged for review.
+
+Fees and interest are always "Fees & Interest", and income, transfers and card payments are not spending, so no category is guessed for them.
+
+**Plaid mapping rules.** SpendLens requests Plaid's PFCv2 taxonomy. Every Plaid detailed code is either mapped in `plaidDetailed` or listed in `plaidUnmapped` on purpose; a test checks both against Plaid's published taxonomy (`tests/fixtures/plaid-pfc.txt`), so a new Plaid code fails the build instead of being silently ignored. Plaid's category also sets the transaction type (card payment, own-account transfer, income, fee, interest); "other" transfers, wires and cash withdrawals are left to the description, because they may be money paid to someone else. The raw bank label (Plaid code or CSV category text) is stored on each transaction as `bank_category`, so the mapping can be audited or changed without re-syncing.
 
 A bank sync never overwrites steps 1 and 2. Confirming a category with "remember this" creates a rule, so the same merchant skips the later steps next time.
 

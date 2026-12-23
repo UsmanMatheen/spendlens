@@ -162,8 +162,10 @@ describe("Plaid synchronization against SQLite", () => {
     let rows = await database(env.DB).select().from(s.transactions);
     expect(rows).toHaveLength(1);
     expect(rows[0].pending).toBe(true);
-    expect(rows[0].classificationSource).toBe("bank");
+    // Plaid said groceries; the Patel Brothers keyword agrees within the food family.
+    expect(rows[0].classificationSource).toBe("keyword");
     expect(rows[0].category).toBe("Groceries");
+    expect(rows[0].bankCategory).toBe("FOOD_AND_DRINK_GROCERIES");
     await syncItem(env, "user", "item", provider);
     rows = await database(env.DB).select().from(s.transactions);
     expect(rows).toHaveLength(1);

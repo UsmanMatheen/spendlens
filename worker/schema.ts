@@ -157,6 +157,7 @@ export const transactions = sqliteTable(
     duplicateOf: text("duplicate_of"),
     confidence: real("confidence").notNull(),
     classificationSource: text("classification_source").notNull(),
+    bankCategory: text("bank_category"),
     sourceType: text("source_type")
       .$type<import("../shared/types").Transaction["sourceType"]>()
       .notNull(),
