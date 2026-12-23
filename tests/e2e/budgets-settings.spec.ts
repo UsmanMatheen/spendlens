@@ -112,3 +112,15 @@ test("preferences persist after a reload", async ({ page }) => {
     page.getByLabel("Exclude fixed bills from no-spend days"),
   ).toBeChecked();
 });
+
+// A phone user must still see which rows need attention (found missing in the
+// 2026-12-23 audit; the status now shows inside the row on narrow screens).
+test("phone transaction list shows the review status", async ({ page }) => {
+  await signUp(page, "QA Phone", "phone");
+  await addManualAccount(page);
+  await importCsv(page, "qa-phone.csv", `${today()},ZQX TRADING 4471,27.54\n`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/transactions");
+  const row = page.getByRole("button", { name: /^Zqx Trading/ });
+  await expect(row.getByText("Needs review", { exact: true })).toBeVisible();
+});
