@@ -50,6 +50,14 @@ export const send = <T = Record<string, unknown>>(
 export function useData<T>(path: string) {
   return useQuery({ queryKey: [path], queryFn: () => api<T>(path) });
 }
+/**
+ * Transactions waiting for review across all months and accounts: the same set the
+ * Review inbox lists, so every count in the app agrees with it.
+ */
+export function useReviewCount() {
+  return useData<TransactionPage>("/transactions?review=true&size=1").data
+    ?.count;
+}
 export function useAction<TInput = void, TOutput = unknown>(
   fn: (input: TInput) => Promise<TOutput>,
   message = "Saved",

@@ -13,7 +13,7 @@ const lastMonthDay = () => {
 
 // Broken: the Review inbox nav item always shows the "waiting" dot, even with nothing to review
 // (src/App.tsx renders it unconditionally for /review).
-test.fixme("review inbox dot only shows when something needs review", async ({
+test("review inbox dot only shows when something needs review", async ({
   page,
 }) => {
   await signUp(page, "QA Dot", "dot");

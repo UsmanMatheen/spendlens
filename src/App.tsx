@@ -35,6 +35,7 @@ import {
   authClient,
   useData,
   useAction,
+  useReviewCount,
   send,
   queryClient,
   type Bootstrap,
@@ -298,7 +299,8 @@ export default function App() {
       () => localStorage.getItem("spendlens-theme") === "dark",
     );
   const location = useLocation(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    reviewCount = useReviewCount() ?? 0;
   const seed = useAction(() => send("/demo"), "Your demo ledger is ready");
   const onboarding = useAction(
     () => send("/preferences", { onboarded: true }, "PATCH"),
@@ -369,13 +371,26 @@ export default function App() {
                 end={path === "/"}
                 onClick={() => setMobile(false)}
                 className={i === 5 ? "nav-divider" : ""}
+                aria-describedby={
+                  path === "/review" && reviewCount > 0
+                    ? "review-count"
+                    : undefined
+                }
               >
                 <Icon size={19} />
                 <span>{label}</span>
-                {path === "/review" && <span className="nav-dot" />}
+                {path === "/review" && reviewCount > 0 && (
+                  <span className="nav-dot" aria-hidden="true" />
+                )}
               </NavLink>
             ))}
           </nav>
+          {/* Outside the link so the link's name stays "Review inbox"; read as its description. */}
+          {reviewCount > 0 && (
+            <span id="review-count" className="sr-only">
+              {reviewCount} to review
+            </span>
+          )}
           <div className="sidebar-footer">
             <div className="sidebar-tip">
               <span className="tip-icon">
