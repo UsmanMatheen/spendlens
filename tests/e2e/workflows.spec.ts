@@ -1,23 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { signUp, signIn } from "./helpers";
 
 test("signup, cash ledger, splits, learning, budget, CSV reconciliation, dark mode and mobile", async ({
   page,
 }, testInfo) => {
-  const email = `e2e-${Date.now()}@example.test`,
-    password = crypto.randomUUID() + crypto.randomUUID(),
-    consoleErrors: string[] = [];
+  const consoleErrors: string[] = [];
   page.on("pageerror", (e) => consoleErrors.push(e.message));
-  await page.goto("/");
-  await page
-    .getByRole("button", { name: "Create an account", exact: true })
-    .click();
-  await page.getByLabel("Your name").fill("Alex Test");
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Create your account" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Your money, in focus." }),
-  ).toBeVisible();
+  const { email, password } = await signUp(page, "Alex Test", "e2e");
   await page
     .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("link", { name: "Accounts", exact: true })
@@ -65,15 +54,13 @@ test("signup, cash ledger, splits, learning, budget, CSV reconciliation, dark mo
     .getByRole("link", { name: "Import", exact: true })
     .click();
   const date = new Date().toISOString().slice(0, 10);
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "test-statement.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(
-        `Date,Description,Amount\n${date},PATEL BROS 1234,75.32\n${date},STARBUCKS 8391,6.25`,
-      ),
-    });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "test-statement.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      `Date,Description,Amount\n${date},PATEL BROS 1234,75.32\n${date},STARBUCKS 8391,6.25`,
+    ),
+  });
   await expect(
     page.getByRole("heading", { name: "One last look before importing" }),
   ).toBeVisible();
@@ -125,11 +112,6 @@ test("signup, cash ledger, splits, learning, budget, CSV reconciliation, dark mo
   await expect(
     page.getByRole("heading", { name: "Good to see you again." }),
   ).toBeVisible();
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Your money, in focus." }),
-  ).toBeVisible();
+  await signIn(page, email, password);
   expect(consoleErrors).toEqual([]);
 });

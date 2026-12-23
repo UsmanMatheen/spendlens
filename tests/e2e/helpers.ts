@@ -8,32 +8,47 @@ export const mainNav = (page: Page, name: string) =>
     .getByRole("link", { name, exact: true })
     .click();
 
+const home = (page: Page) =>
+  page.getByRole("heading", { name: "Your money, in focus." });
+
 /**
- * Creates a fresh fake user. Auth allows only a few sign-ups per IP in a short
- * window, so when the form reports "Too many requests" we wait and submit again,
- * as a person would.
+ * Submits an auth form until it lands on the overview. Auth allows only a few
+ * sign-ups and sign-ins per IP in a short window, so when the form reports
+ * "Too many requests" we wait and submit again, as a person would.
  */
+async function submitAuth(page: Page, button: string) {
+  const limited = page
+    .getByRole("alert")
+    .filter({ hasText: "Too many requests" });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(home(page).or(limited)).toBeVisible();
+    if (await home(page).isVisible()) return;
+    await page.waitForTimeout(11000);
+  }
+  await expect(home(page)).toBeVisible();
+}
+
+/** Creates a fresh fake user and returns its credentials. */
 export async function signUp(page: Page, name: string, tag: string) {
-  const email = `qa+${tag}-${Date.now()}@example.com`;
+  const email = `qa+${tag}-${Date.now()}@example.com`,
+    password = crypto.randomUUID() + crypto.randomUUID();
   await page.goto("/");
   await page
     .getByRole("button", { name: "Create an account", exact: true })
     .click();
   await page.getByLabel("Your name").fill(name);
   await page.getByLabel("Email address").fill(email);
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill(crypto.randomUUID() + crypto.randomUUID());
-  const home = page.getByRole("heading", { name: "Your money, in focus." }),
-    limited = page.getByRole("alert").filter({ hasText: "Too many requests" });
-  for (let attempt = 0; attempt < 4; attempt++) {
-    await page.getByRole("button", { name: "Create your account" }).click();
-    await expect(home.or(limited)).toBeVisible();
-    if (await home.isVisible()) return email;
-    await page.waitForTimeout(11000);
-  }
-  await expect(home).toBeVisible();
-  return email;
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitAuth(page, "Create your account");
+  return { email, password };
+}
+
+/** Signs in from the sign-in form that is already on screen. */
+export async function signIn(page: Page, email: string, password: string) {
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitAuth(page, "Sign in");
 }
 
 export async function addManualAccount(page: Page, name = "QA Card") {
