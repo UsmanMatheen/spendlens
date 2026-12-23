@@ -19,6 +19,7 @@ import { encryptToken, decryptToken } from "./crypto";
 import { sha256, redact } from "../shared/imports";
 import { cents } from "../shared/money";
 import { transactionInput } from "../shared/types";
+import { fromPlaid } from "../shared/categories";
 const LEGACY = "legacy:";
 const plaidAccount = z.object({
   account_id: z.string(),
@@ -41,7 +42,11 @@ const plaidTransaction = z.object({
   iso_currency_code: z.string().nullable(),
   pending: z.boolean(),
   personal_finance_category: z
-    .object({ primary: z.string(), detailed: z.string() })
+    .object({
+      primary: z.string(),
+      detailed: z.string(),
+      confidence_level: z.string().nullable().optional(),
+    })
     .nullable()
     .optional(),
 });
@@ -413,14 +418,14 @@ export async function syncItem(
           amountCents: Math.abs(cents(String(t.amount))),
           direction: t.amount < 0 ? "credit" : "debit",
           type,
+          bankCategory: fromPlaid(t.personal_finance_category),
           pending: t.pending,
           sourceType: "plaid",
           sourceId: t.transaction_id,
           confidence: 1,
         }),
         {
-          pendingId:
-            t.pending_transaction_id ?? legacy?.sourceId ?? undefined,
+          pendingId: t.pending_transaction_id ?? legacy?.sourceId ?? undefined,
           context,
         },
       );
@@ -509,6 +514,13 @@ export async function connectItem(
     .onConflictDoUpdate({
       target: s.plaidItems.providerId,
       set: { encryptedToken, status: "connected", syncError: null },
+    });
+  await db
+    .insert(s.preferences)
+    .values({ userId, onboarded: true })
+    .onConflictDoUpdate({
+      target: s.preferences.userId,
+      set: { onboarded: true },
     });
   await syncItem(env, userId, id, provider);
   return { id };

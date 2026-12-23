@@ -87,33 +87,38 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
   const rule = rules.find(
     (r) => r.active && r.pattern === merchant.toLowerCase(),
   );
-  const category =
-    input.category ??
-    rule?.category ??
-    (type === "fee" || type === "interest"
-      ? "Fees & Interest"
-      : (keywords.find(([p]) => p.test(merchant + " " + d))?.[1] ?? "Other"));
-  const known = category !== "Other" || !spendingTypes.has(type);
-  const confidence = Math.min(
-    input.confidence,
-    input.category || rule ? 1 : known ? 0.96 : 0.4,
-  );
+  // Category path, most trusted first: your choice, your learned rule, a confident bank
+  // category, the app's keywords, a less certain bank category, then Other for review.
+  // Optional AI suggestions happen later, on request, and always need your confirmation.
+  const bank = input.bankCategory,
+    keyword = keywords.find(([p]) => p.test(merchant + " " + d))?.[1];
+  let category: string, source: string, certainty: number;
+  if (input.category)
+    [category, source, certainty] = [input.category, "user", 1];
+  else if (rule) [category, source, certainty] = [rule.category, "rule", 1];
+  else if (type === "fee" || type === "interest")
+    [category, source, certainty] = ["Fees & Interest", "keyword", 0.96];
+  else if (bank && bank.confidence >= 0.9)
+    [category, source, certainty] = [bank.category, "bank", bank.confidence];
+  else if (keyword) [category, source, certainty] = [keyword, "keyword", 0.96];
+  else if (bank)
+    [category, source, certainty] = [bank.category, "bank", bank.confidence];
+  else if (!spendingTypes.has(type))
+    [category, source, certainty] = ["Other", "keyword", 0.96];
+  else [category, source, certainty] = ["Other", "review", 0.4];
+  const confidence = Math.min(input.confidence, certainty);
   return {
     merchant: rule?.merchant ?? merchant,
     type,
     category,
     confidence,
-    classificationSource: input.category
-      ? "user"
-      : rule
-        ? "rule"
-        : known
-          ? "keyword"
-          : "review",
+    classificationSource: source,
     review: confidence < 0.7,
     reviewReason:
       confidence < 0.7
-        ? "Confirm the merchant, category, and transaction type"
+        ? source === "bank"
+          ? "The bank was unsure about this category. Confirm it."
+          : "Confirm the merchant, category, and transaction type"
         : null,
   };
 }

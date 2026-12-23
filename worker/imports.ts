@@ -264,6 +264,13 @@ export function registerImports(app: App) {
         .update(s.imports)
         .set({ status: "committed", report, rows: [] })
         .where(eq(s.imports.id, id)),
+      db
+        .insert(s.preferences)
+        .values({ userId: uid, onboarded: true })
+        .onConflictDoUpdate({
+          target: s.preferences.userId,
+          set: { onboarded: true },
+        }),
       auditOp(db, uid, "import.committed", id, {
         count: row.rows.length,
         matched,

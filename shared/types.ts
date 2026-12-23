@@ -88,6 +88,10 @@ export const transactionInput = z.object({
   direction: z.enum(["debit", "credit"]).default("debit"),
   type: typeSchema.optional(),
   category: categorySchema.optional(),
+  /** The bank's or Plaid's own category, already mapped. Never the user's choice. */
+  bankCategory: z
+    .object({ category: categorySchema, confidence: z.number().min(0).max(1) })
+    .optional(),
   pending: z.boolean().default(false),
   notes: z.string().max(2000).default(""),
   tags: z.array(z.string().trim().min(1).max(40)).max(15).default([]),

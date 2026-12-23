@@ -28,6 +28,18 @@ Prompts explicitly mark all financial document text and questions as untrusted d
 
 ## Classification and learning
 
+Each transaction's category comes from the first step that applies. The ledger records which step it was, and the transaction details show it under Source & evidence.
+
+1. **Your choice:** a category you saved on the transaction.
+2. **Your learned rule:** a merchant you taught with "remember this".
+3. **Confident bank category:** Plaid's personal finance category at high or very high confidence (`shared/categories.ts` maps Plaid codes to SpendLens categories).
+4. **SpendLens keywords:** built-in merchant patterns.
+5. **Less certain bank category:** Plaid at medium or low confidence, a Plaid primary-only match, or a Category column in a bank CSV. Low confidence is flagged for review.
+6. **AI suggestion (optional):** on request only, described below; you confirm it.
+7. **Other:** flagged for review.
+
+A bank sync never overwrites steps 1 and 2. Confirming a category with "remember this" creates a rule, so the same merchant skips the later steps next time.
+
 User category choices and normalized merchant rules outrank keywords. Unknown merchants remain in Review. The optional **Suggest a category with AI** action first compares embeddings with the user's confirmed merchant rules, accepting a suggestion only above a conservative similarity threshold and separation from alternatives. Otherwise it requests a validated category from the text model. AI suggestions remain visibly unconfirmed until the user saves; this avoids silently teaching the ledger model mistakes. Confirmed rules prevent repeat model calls.
 
 The deterministic query parser handles common categories, known merchants, amount thresholds, and common periods. Unsupported questions can use a strict AI filter schema. Unknown merchant-specific questions do not silently become all-spending totals. No generated SQL is executed. The server applies the validated filter to user-owned records and calculates the answer.

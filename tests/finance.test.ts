@@ -8,6 +8,7 @@ import {
 } from "../shared/ledger";
 import { analyze, detectRecurring } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
+import { fromPlaid, fromBankLabel } from "../shared/categories";
 import {
   transactionInput,
   type Transaction,
@@ -254,5 +255,92 @@ describe("deterministic imports", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].amountCents).toBe(7532);
     expect(rows[1].direction).toBe("credit");
+  });
+});
+
+describe("category path", () => {
+  const row = (extra: Record<string, unknown> = {}) =>
+    transactionInput.parse({
+      accountId: "a",
+      date: "2026-12-19",
+      description: "KFC 1234",
+      amountCents: 1000,
+      sourceType: "plaid",
+      ...extra,
+    });
+  const kfc = {
+    primary: "FOOD_AND_DRINK",
+    detailed: "FOOD_AND_DRINK_FAST_FOOD",
+  };
+  it("maps Plaid detailed codes, falls back to primary, and reads confidence", () => {
+    expect(fromPlaid({ ...kfc, confidence_level: "VERY_HIGH" })).toEqual({
+      category: "Fast Food",
+      confidence: 0.95,
+    });
+    expect(
+      fromPlaid({ primary: "TRAVEL", detailed: "TRAVEL_SOMETHING_NEW" }),
+    ).toEqual({ category: "Travel", confidence: 0.6 });
+    expect(fromPlaid({ primary: "INCOME", detailed: "INCOME_WAGES" })).toBe(
+      undefined,
+    );
+    expect(fromBankLabel("Food & Drink")?.category).toBe("Restaurants");
+  });
+  it("applies user, rule, confident bank, keyword, unsure bank, then review", () => {
+    const bank = (confidence: number) => ({
+      bankCategory: { category: "Fast Food", confidence },
+    });
+    const rules = [
+      {
+        id: "r",
+        userId: "u",
+        pattern: "kfc",
+        merchant: "KFC",
+        category: "Restaurants",
+        active: true,
+        timesApplied: 0,
+      },
+    ];
+    expect(
+      classify(row({ ...bank(0.95), category: "Snacks" }), rules),
+    ).toMatchObject({ category: "Snacks", classificationSource: "user" });
+    expect(classify(row(bank(0.95)), rules)).toMatchObject({
+      category: "Restaurants",
+      classificationSource: "rule",
+    });
+    expect(classify(row(bank(0.95)))).toMatchObject({
+      category: "Fast Food",
+      classificationSource: "bank",
+      review: false,
+    });
+    // A keyword outranks an unsure bank category.
+    expect(
+      classify(
+        row({
+          description: "STARBUCKS 8391",
+          bankCategory: { category: "Restaurants", confidence: 0.75 },
+        }),
+      ),
+    ).toMatchObject({ category: "Coffee", classificationSource: "keyword" });
+    expect(classify(row(bank(0.5)))).toMatchObject({
+      category: "Fast Food",
+      classificationSource: "bank",
+      review: true,
+    });
+    expect(classify(row())).toMatchObject({
+      category: "Other",
+      classificationSource: "review",
+      review: true,
+    });
+  });
+  it("reads a Category column from bank CSV exports", () => {
+    const p = parseCSV(
+      "Date,Description,Amount,Category\n2026-12-01,TECTRA INC,12.00,Food & Drink",
+      "a",
+    );
+    expect(p.rows[0].bankCategory?.category).toBe("Restaurants");
+    expect(classify(p.rows[0])).toMatchObject({
+      category: "Restaurants",
+      classificationSource: "bank",
+    });
   });
 });

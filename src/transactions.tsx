@@ -31,6 +31,15 @@ import {
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
+const sourceLabels: Record<string, string> = {
+  user: "Your choice",
+  rule: "Your learned rule",
+  bank: "Bank category",
+  keyword: "SpendLens keywords",
+  embedding: "AI (similar merchants)",
+  ai: "AI suggestion",
+  review: "Needs your review",
+};
 export function Transactions({ review = false }: { review?: boolean }) {
   const { month, account, openAdd } = useApp(),
     [params, setParams] = useSearchParams(),
@@ -418,8 +427,8 @@ function TransactionForm({
             <dd>{t.description}</dd>
             <dt>Classification</dt>
             <dd>
-              {t.classificationSource} · {Math.round(t.confidence * 100)}%
-              confidence
+              {sourceLabels[t.classificationSource] ?? t.classificationSource} ·{" "}
+              {Math.round(t.confidence * 100)}% confidence
             </dd>
             <dt>Ledger ID</dt>
             <dd className="mono">{t.id}</dd>
