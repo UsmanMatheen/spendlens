@@ -23,7 +23,10 @@ test("an uncertain import lands in the review inbox and leaves it once confirmed
     page.getByRole("heading", { name: "Needs your attention." }),
   ).toBeVisible();
   await expect(page.getByText(/^1 transactions/)).toBeVisible();
-  await expect(page.getByText("Needs review", { exact: true })).toBeVisible();
+  // The row shows its status (one badge per layout; only the visible one counts).
+  await expect(
+    page.getByText("Needs review", { exact: true }).filter({ visible: true }),
+  ).toHaveCount(1);
   // The confident Starbucks row is not asking for review.
   await expect(page.getByRole("button", { name: /^Starbucks/ })).toHaveCount(0);
 
