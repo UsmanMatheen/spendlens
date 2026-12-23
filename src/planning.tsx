@@ -37,6 +37,7 @@ import {
   Loading,
   ErrorState,
   CategoryIcon,
+  Confirm,
   budgetStatus,
 } from "./components";
 import { useAnalytics, chartColors } from "./overview";
@@ -51,10 +52,13 @@ export function Budgets() {
   const { month, bootstrap } = useApp(),
     a = useAnalytics(),
     [editing, setEditing] = useState<{
+      /** Set when editing a saved budget: the category is then fixed. */
+      id?: string;
       category: string;
       amount: string;
       fixed: boolean;
     } | null>(null),
+    [deleting, setDeleting] = useState(false),
     [suggestions, setSuggestions] = useState(false);
   const save = useAction(
     (data: { category: string; amount: string; fixed: boolean }) =>
@@ -65,6 +69,10 @@ export function Budgets() {
         fixed: data.fixed,
       }),
     "Budget saved",
+  );
+  const remove = useAction(
+    (id: string) => send("/budgets/" + id, {}, "DELETE"),
+    "Budget deleted",
   );
   if (a.isLoading) return <Loading />;
   if (a.error) return <ErrorState error={a.error} />;
@@ -117,6 +125,9 @@ export function Budgets() {
             className="text-link"
             onClick={() =>
               setEditing({
+                id: bootstrap.budgets.find(
+                  (b) => b.month === month && b.category === "Overall",
+                )?.id,
                 category: "Overall",
                 amount: String(data.budgetCents / 100),
                 fixed: false,
@@ -174,6 +185,7 @@ export function Budgets() {
                   aria-label={"Edit " + b.category + " budget"}
                   onClick={() =>
                     setEditing({
+                      id: b.id,
                       category: b.category,
                       amount: String(b.amountCents / 100),
                       fixed: b.fixed,
@@ -236,6 +248,7 @@ export function Budgets() {
           <label>
             Category
             <select
+              disabled={!!editing?.id}
               value={editing?.category ?? "Overall"}
               onChange={(e) =>
                 setEditing((v) =>
@@ -248,6 +261,9 @@ export function Budgets() {
                 <option key={c}>{c}</option>
               ))}
             </select>
+            {editing?.id && (
+              <small>To budget a different category, add a new budget.</small>
+            )}
           </label>
           <label>
             Monthly amount ($)
@@ -275,8 +291,39 @@ export function Budgets() {
           <button className="button full" disabled={save.isPending}>
             Save budget
           </button>
+          {editing?.id && editing.category !== "Overall" && (
+            <button
+              type="button"
+              className="button secondary full danger-text"
+              onClick={() => setDeleting(true)}
+            >
+              <Trash2 size={15} />
+              Delete budget
+            </button>
+          )}
         </form>
       </Modal>
+      <Confirm
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={`Delete the ${editing?.category ?? ""} budget?`}
+        action="Delete budget"
+        busy={remove.isPending}
+        onConfirm={() =>
+          editing?.id &&
+          remove.mutate(editing.id, {
+            onSuccess: () => {
+              setDeleting(false);
+              setEditing(null);
+            },
+          })
+        }
+      >
+        <p>
+          This removes the {editing?.category} budget for this month. Your
+          transactions are not changed.
+        </p>
+      </Confirm>
       <Modal
         open={suggestions}
         onClose={() => setSuggestions(false)}

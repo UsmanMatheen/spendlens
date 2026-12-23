@@ -250,6 +250,12 @@ small {
 .button.full {
   width: 100%;
 }
+.button.secondary.danger-text {
+  color: var(--red);
+}
+.button.secondary.danger-text:hover {
+  border-color: var(--red);
+}
 .button.danger {
   background: #a04444;
   color: #fff;
