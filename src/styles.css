@@ -595,6 +595,8 @@ main {
   justify-content: space-between;
   gap: 15px;
   margin-bottom: 33px;
+  /* Same height with or without the pickers, so headings don't jump between pages. */
+  min-height: 34px;
 }
 .period-greeting {
   font-size: 11px;
@@ -2815,6 +2817,10 @@ main {
     gap: 0;
   }
   .period-greeting {
+    display: none;
+  }
+  /* With the greeting hidden, a bar without pickers would be empty space. */
+  .period-bar.no-period-controls {
     display: none;
   }
   .period-controls {

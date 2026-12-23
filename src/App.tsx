@@ -85,6 +85,14 @@ const nav = [
   ["/shared", "Shared expenses", Users],
   ["/reports", "Reports", FileText],
 ] as const;
+// Pages that don't depend on the selected month or account, so the global pickers are hidden there.
+// The Review inbox covers every month and account.
+const pagesWithoutPeriod = new Set([
+  "/accounts",
+  "/import",
+  "/review",
+  "/settings",
+]);
 function Logo() {
   return (
     <span className="brand">
@@ -300,7 +308,8 @@ export default function App() {
     );
   const location = useLocation(),
     navigate = useNavigate(),
-    reviewCount = useReviewCount() ?? 0;
+    reviewCount = useReviewCount() ?? 0,
+    showPeriod = !pagesWithoutPeriod.has(location.pathname);
   const seed = useAction(() => send("/demo"), "Your demo ledger is ready");
   const onboarding = useAction(
     () => send("/preferences", { onboarded: true }, "PATCH"),
@@ -473,7 +482,11 @@ export default function App() {
             </div>
           </header>
           <main id="main-content" tabIndex={-1}>
-            <div className="period-bar">
+            <div
+              className={
+                "period-bar" + (showPeriod ? "" : " no-period-controls")
+              }
+            >
               <span className="period-greeting">
                 {new Date().getHours() < 12
                   ? "Good morning"
@@ -483,8 +496,7 @@ export default function App() {
                 , {session.user.name.split(" ")[0]}{" "}
                 <span className="greeting-dot">✳</span>
               </span>
-              {/* The Review inbox covers every month and account, so the pickers would do nothing there. */}
-              {location.pathname !== "/review" && (
+              {showPeriod && (
                 <div className="period-controls">
                   <select
                     aria-label="Filter by account"
