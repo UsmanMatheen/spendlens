@@ -40,6 +40,43 @@ const sourceLabels: Record<string, string> = {
   ai: "AI suggestion",
   review: "Needs your review",
 };
+// Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
+const plaidPrimaries = [
+  "GOVERNMENT_AND_NON_PROFIT",
+  "GENERAL_MERCHANDISE",
+  "RENT_AND_UTILITIES",
+  "LOAN_DISBURSEMENTS",
+  "HOME_IMPROVEMENT",
+  "GENERAL_SERVICES",
+  "TRANSPORTATION",
+  "FOOD_AND_DRINK",
+  "ENTERTAINMENT",
+  "PERSONAL_CARE",
+  "LOAN_PAYMENTS",
+  "TRANSFER_OUT",
+  "TRANSFER_IN",
+  "BANK_FEES",
+  "MEDICAL",
+  "INCOME",
+  "TRAVEL",
+  "OTHER",
+];
+const sentence = (code: string) => {
+  const words = code.toLowerCase().replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+/** Plaid codes like FOOD_AND_DRINK_FAST_FOOD become "Food and drink · Fast food"; CSV labels stay as-is. */
+function readableBankCategory(label: string): string {
+  if (!/^[A-Z0-9]+(_[A-Z0-9]+)*$/.test(label)) return label;
+  const primary = plaidPrimaries.find(
+    (p) => label === p || label.startsWith(p + "_"),
+  );
+  if (!primary) return sentence(label);
+  const detail = label.slice(primary.length + 1);
+  return detail && detail !== primary
+    ? sentence(primary) + " · " + sentence(detail)
+    : sentence(primary);
+}
 export function Transactions({ review = false }: { review?: boolean }) {
   const { month, account, openAdd } = useApp(),
     [params, setParams] = useSearchParams(),
@@ -430,6 +467,14 @@ function TransactionForm({
               {sourceLabels[t.classificationSource] ?? t.classificationSource} ·{" "}
               {Math.round(t.confidence * 100)}% confidence
             </dd>
+            {t.bankCategory && (
+              <>
+                <dt>Bank said</dt>
+                <dd title={t.bankCategory}>
+                  {readableBankCategory(t.bankCategory)}
+                </dd>
+              </>
+            )}
             <dt>Ledger ID</dt>
             <dd className="mono">{t.id}</dd>
           </dl>
