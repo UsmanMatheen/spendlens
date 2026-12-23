@@ -39,6 +39,7 @@
 	"vars": {
 		"APP_URL": "https://spendlens.myspendlens.workers.dev",
 		"PLAID_ENV": "sandbox",
+		"PLAID_WEBHOOK_URL": "https://spendlens.myspendlens.workers.dev/api/plaid/webhook",
 		"AI_ENABLED": "false",
 		"AI_TEXT_MODEL": "@cf/meta/llama-3.1-8b-instruct-fp8",
 		"AI_VISION_MODEL": "@cf/meta/llama-3.2-11b-vision-instruct",
