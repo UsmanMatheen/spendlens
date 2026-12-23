@@ -253,3 +253,20 @@ describe("Plaid synchronization against SQLite", () => {
     expect(item?.syncError).toBe("SYNC_FAILED");
   });
 });
+describe("default Plaid transport", () => {
+  it("calls the global fetch unbound, as Workers require", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = function (this: unknown) {
+      if (this !== undefined && this !== globalThis)
+        throw new TypeError("Illegal invocation");
+      return Promise.resolve(response({ link_token: "link-sandbox-1" }));
+    } as typeof fetch;
+    try {
+      await expect(
+        new PlaidProvider(envBase).createConnectionSession("user"),
+      ).resolves.toEqual({ link_token: "link-sandbox-1" });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

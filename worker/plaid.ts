@@ -84,7 +84,8 @@ export interface AccountDataProvider {
 export class PlaidProvider implements AccountDataProvider {
   constructor(
     private env: Env,
-    private transport: typeof fetch = fetch,
+    // Calling the global fetch as a method throws "Illegal invocation" on Workers.
+    private transport: typeof fetch = (input, init) => fetch(input, init),
   ) {}
   async request(
     path: string,
