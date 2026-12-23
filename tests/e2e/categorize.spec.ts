@@ -1,53 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
+import { today, mainNav, signUp, addManualAccount, importCsv } from "./helpers";
 
 // Journey: import a statement, inspect where a category came from, correct it with
 // "remember this", and check the learned rule is visible in Settings and used by the next import.
 
-const today = () => new Date().toISOString().slice(0, 10);
-const mainNav = (page: Page, name: string) =>
-  page
-    .getByRole("navigation", { name: "Main navigation", exact: true })
-    .getByRole("link", { name, exact: true })
-    .click();
-
 async function signUpWithAccount(page: Page) {
-  const email = `qa+cat-${Date.now()}@example.com`;
-  await page.goto("/");
-  await page
-    .getByRole("button", { name: "Create an account", exact: true })
-    .click();
-  await page.getByLabel("Your name").fill("QA Categorize");
-  await page.getByLabel("Email address").fill(email);
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill(crypto.randomUUID() + crypto.randomUUID());
-  await page.getByRole("button", { name: "Create your account" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Your money, in focus." }),
-  ).toBeVisible();
-  await mainNav(page, "Accounts");
-  await page.getByRole("button", { name: "Add a manual account" }).click();
-  await page.getByLabel("Account name").fill("QA Card");
-  await page.getByLabel("Institution", { exact: true }).fill("QA Bank");
-  await page.getByRole("button", { name: "Add account", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "QA Card" })).toBeVisible();
-}
-
-async function importCsv(page: Page, name: string, body: string) {
-  await mainNav(page, "Import");
-  await page.locator("input[type=file]").setInputFiles({
-    name,
-    mimeType: "text/csv",
-    buffer: Buffer.from("Date,Description,Amount\n" + body),
-  });
-  await expect(
-    page.getByRole("heading", { name: "One last look before importing" }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Confirm import", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  await signUp(page, "QA Categorize", "cat");
+  await addManualAccount(page);
 }
 
 test("recategorize with remember-this, see the rule in Settings and on the next import", async ({
@@ -77,14 +36,16 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Source & evidence" }).click();
   await expect(dialog.getByText("STARBUCKS STORE 1001")).toBeVisible();
-  await expect(dialog.getByText(/SpendLens keywords · \d+% confidence/)).toBeVisible();
+  await expect(
+    dialog.getByText(/SpendLens keywords · \d+% confidence/),
+  ).toBeVisible();
 
   // Correct it and remember the choice.
   await dialog.getByRole("button", { name: "Details & share" }).click();
-  await dialog.getByLabel("Category", { exact: true }).selectOption("Restaurants");
   await dialog
-    .getByLabel("Always use this category for this merchant")
-    .check();
+    .getByLabel("Category", { exact: true })
+    .selectOption("Restaurants");
+  await dialog.getByLabel("Always use this category for this merchant").check();
   await dialog.getByRole("button", { name: /Save & confirm/ }).click();
   await expect(dialog).toBeHidden();
   await expect(
@@ -109,8 +70,13 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
   await mainNav(page, "Transactions");
   await page.getByLabel("Search transactions").fill("starbucks");
   await expect(page.getByText(/^2 transactions/)).toBeVisible();
-  await expect(starbucksRow.getByText("Restaurants", { exact: true })).toHaveCount(2);
-  await page.getByRole("button", { name: /^Starbucks/ }).first().click();
+  await expect(
+    starbucksRow.getByText("Restaurants", { exact: true }),
+  ).toHaveCount(2);
+  await page
+    .getByRole("button", { name: /^Starbucks/ })
+    .first()
+    .click();
   await dialog.getByRole("button", { name: "Source & evidence" }).click();
   await expect(dialog.getByText("STARBUCKS STORE 3003")).toBeVisible();
   await expect(dialog.getByText(/Your learned rule/)).toBeVisible();
@@ -119,7 +85,9 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
   // Totals follow: overview shows all three purchases, and Restaurants in the breakdown.
   await mainNav(page, "Overview");
   await expect(page.locator(".metric.featured>strong")).toHaveText("$93.70");
-  await expect(page.getByText("Restaurants", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByText("Restaurants", { exact: true }).first(),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -127,14 +95,16 @@ test("deleting a learned rule asks first and keeps existing categories", async (
   page,
 }) => {
   await signUpWithAccount(page);
-  await importCsv(page, "qa-rule.csv", `${today()},STARBUCKS STORE 1001,5.50\n`);
+  await importCsv(
+    page,
+    "qa-rule.csv",
+    `${today()},STARBUCKS STORE 1001,5.50\n`,
+  );
   await mainNav(page, "Transactions");
   await page.getByRole("button", { name: /^Starbucks/ }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Category", { exact: true }).selectOption("Snacks");
-  await dialog
-    .getByLabel("Always use this category for this merchant")
-    .check();
+  await dialog.getByLabel("Always use this category for this merchant").check();
   await dialog.getByRole("button", { name: /Save & confirm/ }).click();
   await expect(dialog).toBeHidden();
 
@@ -151,7 +121,10 @@ test("deleting a learned rule asks first and keeps existing categories", async (
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByLabel("Category for Starbucks")).toBeVisible();
   await page.getByRole("button", { name: "Delete rule for Starbucks" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Confirm" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirm" })
+    .click();
   await expect(page.getByLabel("Category for Starbucks")).toHaveCount(0);
   await expect(
     page.getByText("Your preferences make this smarter"),
