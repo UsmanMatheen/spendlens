@@ -267,8 +267,15 @@ function Command({ open, onClose }: { open: boolean; onClose: () => void }) {
               placeholder="Merchant, date, amount, notes, or tags…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-describedby={search.trim() ? "command-hint" : undefined}
             />
           </div>
+          {search.trim() && (
+            <p id="command-hint" className="command-hint">
+              Press <kbd>Enter</kbd> to search transactions for “{search.trim()}
+              ”
+            </p>
+          )}
         </form>
         <div className="command-links">
           {nav

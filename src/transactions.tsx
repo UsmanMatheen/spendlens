@@ -85,10 +85,12 @@ export function Transactions({ review = false }: { review?: boolean }) {
     [bulkCategory, setBulkCategory] = useState("Groceries");
   const search = params.get("search") ?? "",
     category = params.get("category") ?? "",
-    from = params.get("from") ?? month + "-01",
-    to = params.get("to") ?? month + "-" + monthDays(month);
+    // A search looks through every date unless the person set a date range themselves.
+    allDates = !!search && !params.has("from") && !params.has("to"),
+    from = params.get("from") ?? (allDates ? "" : month + "-01"),
+    to = params.get("to") ?? (allDates ? "" : month + "-" + monthDays(month));
   const query = useData<TransactionPage>(
-    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
+    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : allDates ? {} : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
   );
   const bulk = useAction(
     (changes: unknown) =>
@@ -169,6 +171,11 @@ export function Transactions({ review = false }: { review?: boolean }) {
                 onChange={(e) => setFilter("to", e.target.value)}
               />
             </label>
+            {allDates && (
+              <span className="search-scope" role="status">
+                Searching all dates
+              </span>
+            )}
           </div>
         )}
         {selected.size > 0 && (
@@ -272,7 +279,9 @@ export function Transactions({ review = false }: { review?: boolean }) {
           >
             {review
               ? "New uncertain transactions will appear here."
-              : "Try another filter or add your first expense."}
+              : allDates
+                ? `No transactions match “${search}” on any date.`
+                : "Try another filter or add your first expense."}
           </Empty>
         )}
       </Card>
