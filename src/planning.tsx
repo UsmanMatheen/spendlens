@@ -37,6 +37,7 @@ import {
   Loading,
   ErrorState,
   CategoryIcon,
+  budgetStatus,
 } from "./components";
 import { useAnalytics, chartColors } from "./overview";
 import {
@@ -197,8 +198,8 @@ export function Budgets() {
                     ? money(spent - b.amountCents) + " over"
                     : money(b.amountCents - spent) + " left"}
                 </span>
-                <Badge tone={spent > b.amountCents ? "red" : "green"}>
-                  {spent > b.amountCents ? "Over budget" : "Within plan"}
+                <Badge tone={budgetStatus(spent, b.amountCents).tone}>
+                  {budgetStatus(spent, b.amountCents).label}
                 </Badge>
               </div>
             </Card>
@@ -716,6 +717,7 @@ export function Insights() {
               <Progress
                 value={h.amountCents}
                 max={Math.max(...d.heatmap.map((x) => x.amountCents), 1)}
+                limit={false}
               />
               <strong>{money(h.amountCents)}</strong>
             </div>

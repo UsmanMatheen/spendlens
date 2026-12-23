@@ -202,14 +202,29 @@ export function Metric({
     </div>
   );
 }
+export type BudgetStatus = {
+  key: "within" | "at" | "over";
+  label: string;
+  tone: "green" | "amber" | "red";
+};
+/** Where spending stands against a limit: within it, exactly at it ($0 left), or over it. */
+export function budgetStatus(spent: number, max: number): BudgetStatus {
+  if (spent > max) return { key: "over", label: "Over budget", tone: "red" };
+  if (max > 0 && spent === max)
+    return { key: "at", label: "At limit", tone: "amber" };
+  return { key: "within", label: "Within plan", tone: "green" };
+}
 export function Progress({
   value,
   max,
   label,
+  limit = true,
 }: {
   value: number;
   max: number;
   label?: string;
+  /** False when max is a scale, not a limit (for example the busiest day), so no at-limit or over tones. */
+  limit?: boolean;
 }) {
   return (
     <div
@@ -221,7 +236,7 @@ export function Progress({
       aria-valuenow={Math.min(Math.max(value, 0), max || 1)}
     >
       <div
-        className={value > max ? "over" : ""}
+        className={limit ? budgetStatus(value, max).key : undefined}
         style={{
           width: `${max ? Math.max(0, Math.min(100, (value / max) * 100)) : 0}%`,
         }}

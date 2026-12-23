@@ -1070,8 +1070,11 @@ main {
   border-radius: inherit;
   transition: width 0.35s;
 }
+.progress > div.at {
+  background: var(--amber);
+}
 .progress > div.over {
-  background: #b87e5d;
+  background: var(--red);
 }
 .budget-facts {
   display: flex;
