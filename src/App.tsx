@@ -353,6 +353,9 @@ export default function App() {
       }}
     >
       <div className="app-shell">
+        <a className="skip-link" href="#main-content">
+          Skip to content
+        </a>
         <aside className={"sidebar " + (mobile ? "mobile-open" : "")}>
           <NavLink to="/" className="logo-link" aria-label="SpendLens home">
             <Logo />
@@ -454,7 +457,7 @@ export default function App() {
               </button>
             </div>
           </header>
-          <main id="main-content">
+          <main id="main-content" tabIndex={-1}>
             <div className="period-bar">
               <span className="period-greeting">
                 {new Date().getHours() < 12
