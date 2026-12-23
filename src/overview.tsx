@@ -169,7 +169,8 @@ export default function Overview() {
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
                     data={a.cumulative}
-                    margin={{ top: 15, right: 12, left: -14, bottom: 0 }}
+                    // Room on the right so the last day label ("Dec 31") is not cut off.
+                    margin={{ top: 15, right: 24, left: -14, bottom: 0 }}
                   >
                     <defs>
                       <linearGradient
@@ -210,7 +211,9 @@ export default function Overview() {
                       tickLine={false}
                       axisLine={false}
                       tick={{ fill: "var(--muted)", fontSize: 11 }}
-                      tickFormatter={(v) => "$" + Number(v) / 100}
+                      tickFormatter={(v) =>
+                        "$" + (Number(v) / 100).toLocaleString("en-US")
+                      }
                     />
                     <Tooltip
                       formatter={(value) => money(Number(value))}

@@ -44,7 +44,7 @@ test("overview review count matches the review inbox", async ({
 
 // Polish: the last x-axis label of "The month so far" chart is clipped
 // ("Dec 31" renders as "Dec 3") because it overflows the chart's right edge.
-test.fixme("overview trend chart labels fit inside the chart", async ({
+test("overview trend chart labels fit inside the chart", async ({
   page,
 }) => {
   await signUp(page, "QA Chart", "chart");
