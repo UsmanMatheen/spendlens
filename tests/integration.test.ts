@@ -579,6 +579,42 @@ describe("authorization and untrusted input", () => {
     });
     expect((await db.select().from(s.budgets))[0].userId).toBe("u");
   });
+  it("keeps Income and Transfers out of budgets and goals and lists spending categories", async () => {
+    const month = "2026-09";
+    for (const category of ["Income", "Transfers"]) {
+      expect(
+        (await req("/budgets", "POST", { month, category, amountCents: 1 }))
+          .status,
+      ).toBe(400);
+      expect(
+        (
+          await req("/goals", "POST", {
+            name: "Save",
+            category,
+            targetCents: 1,
+            month,
+          })
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await req("/budgets", "POST", {
+          month,
+          category: "Groceries",
+          amountCents: 1,
+        })
+      ).status,
+    ).toBe(200);
+    const boot = (await (await req("/bootstrap")).json()) as {
+      categories: string[];
+      spendingCategories: string[];
+    };
+    expect(boot.categories).toContain("Income");
+    expect(boot.spendingCategories).toContain("Groceries");
+    expect(boot.spendingCategories).not.toContain("Income");
+    expect(boot.spendingCategories).not.toContain("Transfers");
+  });
   it("deletes only the user's own budget, audits it and marks snapshots stale", async () => {
     const db = database(env.DB);
     await db.insert(s.budgets).values([

@@ -35,6 +35,8 @@ import {
   dateSchema,
   sourceSchema,
   categories,
+  spendingCategories,
+  spendingCategorySchema,
 } from "../shared/types";
 import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
 import { typeCategory } from "../shared/ledger";
@@ -259,6 +261,7 @@ app.get("/api/bootstrap", async (c) => {
     aiEnabled: c.env.AI_ENABLED === "true" && !!c.env.AI,
     demoEnabled: c.env.DEMO_ENABLED === "true",
     categories,
+    spendingCategories,
   });
 });
 app.get("/api/analytics", async (c) => {
@@ -875,7 +878,7 @@ app.post("/api/budgets", async (c) => {
   const value = z
       .object({
         month: monthSchema,
-        category: z.union([z.literal("Overall"), categorySchema]),
+        category: z.union([z.literal("Overall"), spendingCategorySchema]),
         amountCents: centsSchema,
         fixed: z.boolean().default(false),
       })
@@ -1129,7 +1132,7 @@ app.post("/api/goals", async (c) => {
   const data = z
       .object({
         name: z.string().min(1).max(100),
-        category: z.union([categorySchema, z.literal("Overall")]),
+        category: z.union([spendingCategorySchema, z.literal("Overall")]),
         targetCents: centsSchema,
         month: monthSchema,
       })
