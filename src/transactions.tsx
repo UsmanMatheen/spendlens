@@ -1,4 +1,4 @@
-import { TransactionList, flow } from "./transaction-list";
+import { TransactionList, flow, isIncomeReversal } from "./transaction-list";
 import { Fragment, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
@@ -447,8 +447,15 @@ const typeName = (type: string) => {
   return words[0].toUpperCase() + words.slice(1);
 };
 /** How a row of this type will count, in words, for the note shown when an edit changes type. */
-function typeEffect(type: string, category: string, cents: number) {
+function typeEffect(
+  type: string,
+  category: string,
+  cents: number,
+  direction: "debit" | "credit",
+) {
   const amount = money(cents);
+  if (isIncomeReversal({ type, direction }))
+    return `${amount} will reduce your income`;
   if (type === "refund" || type === "reimbursement")
     return `it will lower ${category} spending by ${amount}`;
   if (type === "income" || type === "reward")
@@ -948,7 +955,8 @@ function TransactionForm({
             type !== t.type && (
               <p className="notice amber type-change-note" role="status">
                 This will change the type from {typeName(t.type)} to{" "}
-                {typeName(type)}: {typeEffect(type, category, preview)}.
+                {typeName(type)}:{" "}
+                {typeEffect(type, category, preview, t.direction)}.
               </p>
             )
           )}

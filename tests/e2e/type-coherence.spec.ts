@@ -26,17 +26,28 @@ test("changing category or type shows the result and its effect before saving", 
   await expect(type).toHaveValue("income");
   await expect(dialog.getByText(/This will change the type/)).toHaveCount(0);
 
-  // A spending category on money that came in makes it a refund, and says so right away.
+  // Income is never silently turned into spending: the reason shows and Save is disabled.
   await category.selectOption("Groceries");
-  await expect(type).toHaveValue("refund");
+  await expect(type).toHaveValue("income");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Income can't be filed under a spending category",
+  );
+  await expect(
+    dialog.getByRole("button", { name: /Save & confirm/ }),
+  ).toBeDisabled();
+  // Choosing Refund as well is allowed, and says what it will do right away.
+  await type.selectOption("refund");
   await expect(
     dialog.getByText(
       "This will change the type from Income to Refund: it will lower Groceries spending by $2,500.00.",
     ),
   ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: /Save & confirm/ }),
+  ).toBeEnabled();
   // Back to Income: nothing changes any more, so the note goes away.
   await category.selectOption("Income");
-  await expect(type).toHaveValue("income");
+  await type.selectOption("income");
   await expect(dialog.getByText(/This will change the type/)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

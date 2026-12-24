@@ -140,11 +140,10 @@ test("recategorizing an expense as Income takes it out of spending", async ({
   await expect(monthWent.getByText("Income", { exact: true })).toHaveCount(0);
 });
 
-// Confusing (release QA 2026-12-24, batch 4): a purchase whose type becomes income is kept
-// as an income reversal, but the list shows it as money in ("+$5.50", green) and the
-// dialog says it "will count as money received". Money that left the account should read
-// as money out (for example "−$5.50 · income reversal").
-test.fixme("a purchase changed to income still reads as money going out", async ({
+// Found by release QA (2026-12-24, batch 4), now fixed: a purchase whose type becomes income
+// is an income reversal, so it reads as money out ("−$5.50 · Income reversal"), and the
+// dialog says it will reduce income instead of counting as money received.
+test("a purchase changed to income still reads as money going out", async ({
   page,
 }) => {
   await signUp(page, "QA Reversal", "rev2");

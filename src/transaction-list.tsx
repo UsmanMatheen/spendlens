@@ -4,13 +4,21 @@ import { money } from "../shared/money";
 
 /** Money coming in, money moving between your own accounts, or money going out. */
 export type Flow = "in" | "transfer" | "out";
-export function flow(type: string): Flow {
+export function flow(type: string, direction?: "debit" | "credit"): Flow {
+  // Income or a reward going out is an income reversal (a clawback): money out, not in.
+  if ((type === "income" || type === "reward") && direction === "debit")
+    return "out";
   if (["income", "refund", "reward", "reimbursement"].includes(type))
     return "in";
   if (type === "internal_transfer" || type === "credit_card_payment")
     return "transfer";
   return "out";
 }
+/** Income or a reward on money going out: it reduces income rather than adding to it. */
+export const isIncomeReversal = (t: {
+  type: string;
+  direction: "debit" | "credit";
+}) => (t.type === "income" || t.type === "reward") && t.direction === "debit";
 const sourceNames: Record<string, string> = {
   csv: "CSV",
   pdf: "PDF",
@@ -21,21 +29,25 @@ const sourceNames: Record<string, string> = {
 };
 /** The amount cell: + and green for money in, neutral for transfers, plain for spending. */
 export function AmountCell({ t }: { t: Transaction }) {
-  const kind = flow(t.type),
+  const kind = flow(t.type, t.direction),
+    reversal = isIncomeReversal(t),
     total = money(t.amountCents),
     shared = t.personalCents !== t.amountCents;
   // Said before the amount, so "+" and colour are not the only cue.
   const label =
-    kind === "in" ? "Money in: " : kind === "transfer" ? "Transfer: " : "";
+    kind === "in" ? "Money in: " : kind === "transfer" ? "Transfer: " : ""; // A reversal is named by the line under the amount.
   return (
     <>
       <strong className={"amount-" + kind}>
         {label && <span className="sr-only">{label}</span>}
         {kind === "in" && <span aria-hidden="true">+</span>}
+        {reversal && <span aria-hidden="true">−</span>}
         {total}
       </strong>
       {shared ? (
         <small>Your share {money(t.personalCents)}</small>
+      ) : reversal ? (
+        <small>Income reversal</small>
       ) : (
         <small>
           {["expense", "fee", "interest"].includes(t.type)
