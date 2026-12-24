@@ -139,3 +139,96 @@ test("recategorizing an expense as Income takes it out of spending", async ({
   await expect(monthWent.getByText("Coffee", { exact: true })).toBeVisible();
   await expect(monthWent.getByText("Income", { exact: true })).toHaveCount(0);
 });
+
+// Confusing (release QA 2026-12-24, batch 4): a purchase whose type becomes income is kept
+// as an income reversal, but the list shows it as money in ("+$5.50", green) and the
+// dialog says it "will count as money received". Money that left the account should read
+// as money out (for example "−$5.50 · income reversal").
+test.fixme("a purchase changed to income still reads as money going out", async ({
+  page,
+}) => {
+  await signUp(page, "QA Reversal", "rev2");
+  await addManualAccount(page, "QA Checking");
+  await importCsv(
+    page,
+    "qa-reversal.csv",
+    `${today()},STARBUCKS STORE 1001,5.50\n`,
+  );
+  await mainNav(page, "Transactions");
+  await page.getByRole("button", { name: /^Starbucks/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Transaction type").selectOption("income");
+  await expect(dialog.getByRole("status")).not.toContainText("money received");
+  await dialog.getByRole("button", { name: /Save & confirm/ }).click();
+  await expect(dialog).toBeHidden();
+  const amount = page.getByRole("button", { name: /\$5\.50/ }).last();
+  await expect(amount).not.toContainText("+");
+});
+
+// Confusing (release QA 2026-12-24, batch 4): filing a salary under a spending category
+// turns it into a refund larger than anything bought, so "My actual spend" goes negative
+// (-$2,417.90), budget remaining exceeds the plan and the donut centre is negative.
+// Needs a product decision; proposed: block or confirm a refund larger than the
+// category's purchases, and never show negative total spending.
+test.fixme("filing a salary under a spending category never makes spending negative", async ({
+  page,
+}) => {
+  await signUp(page, "QA Negative", "neg");
+  await addManualAccount(page, "QA Checking");
+  const d = today();
+  await importCsv(
+    page,
+    "qa-negative.csv",
+    `${d},PAYROLL ACME INC DIRECT DEP,-2500.00\n${d},WHOLE FOODS MKT 77,82.10\n`,
+  );
+  await mainNav(page, "Transactions");
+  await page.getByRole("button", { name: /^Payroll Acme/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByLabel("Category", { exact: true })
+    .selectOption("Groceries");
+  const save = dialog.getByRole("button", { name: /Save & confirm/ });
+  if (await save.isEnabled()) await save.click();
+  if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  await mainNav(page, "Overview");
+  // Let the overview load the edited ledger before checking the sign.
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator(".metric.featured>strong")).toHaveText(/\$/);
+  await page.waitForTimeout(1000);
+  expect(
+    await page.locator(".metric.featured>strong").textContent(),
+  ).not.toMatch(/^[-−]/);
+});
+
+test("a card autopay is a transfer while bill autopays stay spending", async ({
+  page,
+}) => {
+  await signUp(page, "QA Autopay", "autopay");
+  await addManualAccount(page, "QA Checking");
+  const d = today();
+  await importCsv(
+    page,
+    "qa-autopay.csv",
+    [
+      `${d},CHASE CREDIT CRD AUTOPAY,300.00`,
+      `${d},COMED ELECTRIC AUTOPAY,120.00`,
+      `${d},GEICO INSURANCE AUTOPAY,90.00`,
+    ].join("\n") + "\n",
+  );
+  // Only the two bills are spending; the card payment moves money between accounts.
+  await mainNav(page, "Overview");
+  await expect(page.locator(".metric.featured>strong")).toHaveText("$210.00");
+  await mainNav(page, "Transactions");
+  const filter = page.getByLabel("Filter by category");
+  await filter.selectOption("Transfers");
+  await expect(page.getByText(/^1 transaction\b/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Chase Credit Crd Autopay/i }),
+  ).toBeVisible();
+  await filter.selectOption("Electricity");
+  await expect(page.getByText(/^1 transaction\b/)).toBeVisible();
+  await filter.selectOption("Insurance");
+  await expect(page.getByText(/^1 transaction\b/)).toBeVisible();
+  await mainNav(page, "Reports");
+  await expect(page.getByText("$210.00").first()).toBeVisible();
+});
