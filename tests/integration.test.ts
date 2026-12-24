@@ -284,6 +284,45 @@ describe("real SQLite ledger integration", () => {
     );
     expect((await ownTransaction(db, "u", first.id)).personalCents).toBe(1883);
   });
+  it("refiles past rows only across the matching side of spending and income or transfers", async () => {
+    const db = database(env.DB),
+      acme = (sourceId: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description: "ACME CORP", sourceId, ...extra }),
+        );
+    const purchase = await acme("buy"),
+      refund = await acme("back", { type: "refund", direction: "credit" }),
+      pay = await acme("pay", { type: "income", direction: "credit" }),
+      move = await acme("move", { type: "internal_transfer" });
+    const count = async (category: string) =>
+      (
+        (await (
+          await req(
+            "/rules/preview?merchant=Acme%20Corp&category=" +
+              encodeURIComponent(category),
+          )
+        ).json()) as { count: number }
+      ).count;
+    // A spending rule moves the purchase and its refund, never income or transfers.
+    expect(await count("Gifts")).toBe(2);
+    // An income or transfers rule moves only income and transfer rows.
+    expect(await count("Income")).toBe(2);
+    expect(await count("Transfers")).toBe(2);
+    const edited = await acme("edit");
+    await req("/transactions/" + edited.id, "PATCH", {
+      category: "Gifts",
+      learn: true,
+      applyToPast: true,
+    });
+    const category = async (id: string) =>
+      (await ownTransaction(db, "u", id)).category;
+    expect(await category(purchase.id)).toBe("Gifts");
+    expect(await category(refund.id)).toBe("Gifts");
+    expect(await category(pay.id)).toBe("Income");
+    expect(await category(move.id)).toBe("Transfers");
+  });
   it("previews and applies a merchant rule to past rows without touching user choices or other users", async () => {
     const db = database(env.DB),
       meat = (sourceId: string, extra: Record<string, unknown> = {}) =>

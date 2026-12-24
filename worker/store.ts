@@ -6,10 +6,12 @@ import {
   duplicateCandidate,
   normalizeMerchant,
   spendingTypes,
+  typeCategory,
 } from "../shared/ledger";
 import { personalShare, ratio, sum } from "../shared/money";
 import { redact } from "../shared/imports";
 import type { TransactionInput, Transaction, Split } from "../shared/types";
+import { nonSpendingCategories } from "../shared/types";
 import { HTTPException } from "hono/http-exception";
 export const database = (binding: D1Database) => drizzle(binding);
 export type DB = ReturnType<typeof database>;
@@ -163,10 +165,18 @@ export function invalidateOp(db: DB, userId: string) {
 /** The rule key for a merchant: the same normalized name `classify` compares rules against. */
 export const rulePattern = (merchant: string) =>
   normalizeMerchant(merchant).toLowerCase();
+const nonSpending = (category: string) =>
+  (nonSpendingCategories as readonly string[]).includes(category);
+/** Income, rewards, transfers and card payments: types whose own category is Income or Transfers. */
+const typeIsNonSpending = (type: string) =>
+  nonSpending(typeCategory(type as Transaction["type"]) ?? "");
 /**
  * Past rows a merchant rule would change: the user's own, not removed, not chosen by the user
- * (their choice always wins), with the rule's merchant, and not already filed by a rule under
- * that category.
+ * (their choice always wins), with the rule's merchant, on the rule's side of the line (an
+ * Income or Transfers rule refiles only income and transfer rows; a spending rule never moves
+ * them, though it does move refunds, which sit with their purchase), and not already filed by
+ * a rule under that category. Rows refiled in bulk get this guard; a rule on future rows still
+ * wins over the type, as the category path documents.
  */
 export async function pastRuleMatches(
   db: DB,
@@ -180,6 +190,7 @@ export async function pastRuleMatches(
       merchant: s.transactions.merchant,
       category: s.transactions.category,
       source: s.transactions.classificationSource,
+      type: s.transactions.type,
     })
     .from(s.transactions)
     .where(
@@ -193,6 +204,7 @@ export async function pastRuleMatches(
     .filter(
       (t) =>
         rulePattern(t.merchant) === pattern &&
+        nonSpending(category) === typeIsNonSpending(t.type) &&
         (t.category !== category || t.source !== "rule"),
     )
     .map((t) => t.id);
