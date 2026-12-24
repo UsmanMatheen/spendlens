@@ -574,7 +574,7 @@ describe("category path", () => {
       new URL("./fixtures/plaid-pfc.txt", import.meta.url),
       "utf8",
     )
-      .split("\n")
+      .split(/\r?\n/)
       .filter((l) => l && !l.startsWith("#"));
     expect(codes.length).toBeGreaterThan(100);
     const missing = codes.filter(
