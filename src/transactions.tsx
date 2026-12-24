@@ -39,7 +39,12 @@ import {
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
-import { normalizeMerchant, ruleFits, typeCategory } from "../shared/ledger";
+import {
+  normalizeMerchant,
+  reconcileEdit,
+  ruleFits,
+  typeCategory,
+} from "../shared/ledger";
 // Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
 const plaidPrimaries = [
   "GOVERNMENT_AND_NON_PROFIT",
@@ -146,6 +151,24 @@ export function Transactions({ review = false }: { review?: boolean }) {
   const query = useData<TransactionPage>(
     `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : allDates ? {} : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
   );
+  // What applying the bulk category would do to each selected row on this page (same rule as the
+  // server), so type changes are announced and an impossible change is stopped before saving.
+  const bulkPlan = (() => {
+    const changes: { merchant: string; from: string; to: string }[] = [];
+    for (const row of query.data?.rows ?? []) {
+      if (!selected.has(row.id)) continue;
+      const result = reconcileEdit(row, { category: bulkCategory });
+      if ("error" in result)
+        return { error: `${row.merchant}: ${result.error}`, changes };
+      if (result.type !== row.type)
+        changes.push({
+          merchant: row.merchant,
+          from: row.type,
+          to: result.type,
+        });
+    }
+    return { error: "", changes };
+  })();
   const bulk = useAction(
     (changes: unknown) =>
       send("/transactions/bulk", { ids: [...selected], changes }),
@@ -231,51 +254,74 @@ export function Transactions({ review = false }: { review?: boolean }) {
           </div>
         )}
         {selected.size > 0 && (
-          <div className="bulk-bar">
-            <strong>{selected.size} selected</strong>
-            <select
-              aria-label="Bulk category"
-              value={bulkCategory}
-              onChange={(e) => setBulkCategory(e.target.value)}
-            >
-              <CategoryOptions />
-            </select>
-            <button
-              className="button small"
-              disabled={bulk.isPending}
-              onClick={() =>
-                bulk.mutate(
-                  { category: bulkCategory, learn: true, review: false },
-                  { onSuccess: () => setSelected(new Set()) },
-                )
-              }
-            >
-              <Check size={14} />
-              Apply
-            </button>
-            <button
-              className="text-button"
-              onClick={() =>
-                bulk.mutate(
-                  { type: "internal_transfer" },
-                  { onSuccess: () => setSelected(new Set()) },
-                )
-              }
-            >
-              Mark transfer
-            </button>
-            <button
-              className="text-button"
-              onClick={() =>
-                bulk.mutate(
-                  { excluded: true },
-                  { onSuccess: () => setSelected(new Set()) },
-                )
-              }
-            >
-              Exclude
-            </button>
-          </div>
+          <>
+            <div className="bulk-bar">
+              <strong>{selected.size} selected</strong>
+              <select
+                aria-label="Bulk category"
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+              >
+                <CategoryOptions />
+              </select>
+              <button
+                className="button small"
+                disabled={bulk.isPending || !!bulkPlan.error}
+                onClick={() =>
+                  bulk.mutate(
+                    { category: bulkCategory, learn: true, review: false },
+                    { onSuccess: () => setSelected(new Set()) },
+                  )
+                }
+              >
+                <Check size={14} />
+                Apply
+              </button>
+              <button
+                className="text-button"
+                onClick={() =>
+                  bulk.mutate(
+                    { type: "internal_transfer" },
+                    { onSuccess: () => setSelected(new Set()) },
+                  )
+                }
+              >
+                Mark transfer
+              </button>
+              <button
+                className="text-button"
+                onClick={() =>
+                  bulk.mutate(
+                    { excluded: true },
+                    { onSuccess: () => setSelected(new Set()) },
+                  )
+                }
+              >
+                Exclude
+              </button>
+            </div>
+            {bulkPlan.error ? (
+              <p role="alert" className="inline-error bulk-note">
+                {bulkPlan.error}
+              </p>
+            ) : (
+              bulkPlan.changes.length > 0 && (
+                <p className="notice amber bulk-note" role="status">
+                  {bulkPlan.changes.length === 1
+                    ? "This will change 1 transaction's type: "
+                    : `This will change ${bulkPlan.changes.length} transactions' types: `}
+                  {bulkPlan.changes
+                    .slice(0, 3)
+                    .map(
+                      (c) =>
+                        `${c.merchant} from ${typeName(c.from)} to ${typeName(c.to)}`,
+                    )
+                    .join("; ")}
+                  {bulkPlan.changes.length > 3 ? "; …" : ""}.
+                </p>
+              )
+            )}
+          </>
         )}
         {query.isLoading ? (
           <Loading />
@@ -395,6 +441,21 @@ export function TransactionEditor({
     </Modal>
   );
 }
+const typeName = (type: string) => {
+  const words = type.replaceAll("_", " ");
+  return words[0].toUpperCase() + words.slice(1);
+};
+/** How a row of this type will count, in words, for the note shown when an edit changes type. */
+function typeEffect(type: string, category: string, cents: number) {
+  const amount = money(cents);
+  if (type === "refund" || type === "reimbursement")
+    return `it will lower ${category} spending by ${amount}`;
+  if (type === "income" || type === "reward")
+    return `${amount} will count as money received, not spending`;
+  if (flow(type) === "transfer")
+    return "it will count as neither spending nor income";
+  return `it will count as ${amount} of ${category} spending`;
+}
 /** What to call a row being added, by its type: the dialog title, button and toast follow it. */
 function addWording(type: string) {
   switch (flow(type)) {
@@ -485,6 +546,8 @@ function TransactionForm({
     },
   });
   const previousType = useRef<Transaction["type"]>(t?.type ?? "expense");
+  // Which of type and category the person chose themselves; the other one may follow it.
+  const userSet = useRef({ type: false, category: false });
   const action = useAction(async (data: FormValues) => {
     const amount = cents(data.amount);
     if (amount < 0)
@@ -578,7 +641,13 @@ function TransactionForm({
     : 0;
   // Transfers are your own money moving, so there is no share to split.
   const type = watch("type"),
-    kind = flow(type);
+    kind = flow(type),
+    category = watch("category");
+  // What saving would do to this row's type and category, or why it can't be saved.
+  const coherent = t
+    ? reconcileEdit(t, { type: type as Transaction["type"], category })
+    : null;
+  const coherenceError = coherent && "error" in coherent ? coherent.error : "";
   const splitMode = watch("splitMode"),
     amount = watch("amount"),
     splitValue = watch("splitValue");
@@ -805,7 +874,24 @@ function TransactionForm({
             </label>
             <label>
               Category
-              <select aria-label="Category" {...register("category")}>
+              <select
+                aria-label="Category"
+                {...register("category", {
+                  // Choosing Income or Transfers (or a spending category on such a row) moves the
+                  // type with it, the same way the server will on save.
+                  onChange: (e) => {
+                    if (!t) return;
+                    userSet.current.category = true;
+                    const result = reconcileEdit(t, {
+                      category: e.target.value,
+                      type: userSet.current.type
+                        ? (getValues("type") as Transaction["type"])
+                        : undefined,
+                    });
+                    if (!("error" in result)) setValue("type", result.type);
+                  },
+                })}
+              >
                 <CategoryOptions />
               </select>
             </label>
@@ -820,6 +906,19 @@ function TransactionForm({
                   onChange: (e) => {
                     const next = e.target.value as Transaction["type"],
                       current = getValues("category");
+                    if (t) {
+                      // An edit follows the server's own rule (reconcileEdit) as you choose.
+                      userSet.current.type = true;
+                      const result = reconcileEdit(t, {
+                        type: next,
+                        category: userSet.current.category
+                          ? current
+                          : undefined,
+                      });
+                      if (!("error" in result))
+                        setValue("category", result.category);
+                      return;
+                    }
                     if (
                       current === "Other" ||
                       current === typeCategory(previousType.current) ||
@@ -839,6 +938,19 @@ function TransactionForm({
               </select>
             </label>
           </div>
+          {coherenceError ? (
+            <p role="alert" className="inline-error">
+              {coherenceError}
+            </p>
+          ) : (
+            t &&
+            type !== t.type && (
+              <p className="notice amber type-change-note" role="status">
+                This will change the type from {typeName(t.type)} to{" "}
+                {typeName(type)}: {typeEffect(type, category, preview)}.
+              </p>
+            )
+          )}
           {kind !== "transfer" && (
             <div className="split-box">
               <div>
@@ -937,7 +1049,11 @@ function TransactionForm({
             </button>
             <button
               className="button"
-              disabled={action.isPending || !bootstrap.accounts.length}
+              disabled={
+                action.isPending ||
+                !bootstrap.accounts.length ||
+                !!coherenceError
+              }
             >
               {action.isPending
                 ? "Saving…"

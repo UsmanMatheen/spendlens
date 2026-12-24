@@ -1445,6 +1445,15 @@ main {
   color: var(--muted);
   margin-top: 11px;
 }
+/* Says what an edit will do to a row's type before it is saved. */
+.type-change-note,
+.bulk-note {
+  margin: 0;
+  font-size: 11px;
+}
+.bulk-note {
+  margin: -6px 0 12px;
+}
 .checkbox-stack {
   display: flex;
   flex-direction: column;
