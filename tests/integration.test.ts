@@ -246,13 +246,83 @@ describe("real SQLite ledger integration", () => {
       (await edit(other.id, { type: "internal_transfer", category: "Other" }))
         .category,
     ).toBe("Transfers");
-    expect((await edit(meat.id, { type: "income" })).category).toBe(
+    // A merchant category that still fits the new type stays.
+    expect((await edit(meat.id, { type: "fee" })).category).toBe(
       "Meat & Seafood",
     );
-    expect((await edit(pay.id, { type: "expense" })).category).toBe("Other");
+    expect((await edit(pay.id, { type: "refund" })).category).toBe("Other");
     expect(
-      (await edit(chosen.id, { type: "expense", category: "Gifts" })).category,
+      (await edit(chosen.id, { type: "refund", category: "Gifts" })).category,
     ).toBe("Gifts");
+  });
+  it("keeps category and type coherent on edit, so totals follow what the row says", async () => {
+    const db = database(env.DB),
+      add = (description: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description, sourceId: description, ...extra }),
+        );
+    const food = await add("WHOLE FOODS MKT 77", { amountCents: 8210 }),
+      coffee = await add("STARBUCKS STORE 1001", { amountCents: 550 }),
+      pay = await add("PAYROLL ACME", {
+        amountCents: 250000,
+        type: "income",
+        direction: "credit",
+      });
+    const edit = async (id: string, body: Record<string, unknown>) => {
+      const res = await req("/transactions/" + id, "PATCH", body);
+      return {
+        status: res.status,
+        body: (await res.json()) as {
+          type: string;
+          category: string;
+          error?: string;
+        },
+      };
+    };
+    const spending = async () =>
+      total(
+        (await db.select().from(s.transactions)).map((t) => ({
+          ...t,
+        })),
+      );
+    expect(await spending()).toBe(8760);
+    // An expense filed as Income leaves spending (QA: "Where the month went: Income").
+    expect((await edit(food.id, { category: "Income" })).body).toMatchObject({
+      type: "income",
+      category: "Income",
+    });
+    expect(await spending()).toBe(550);
+    // Payroll filed as Groceries becomes money back in Groceries, not income in Groceries.
+    expect((await edit(pay.id, { category: "Groceries" })).body).toMatchObject({
+      type: "refund",
+      category: "Groceries",
+    });
+    // A purchase marked as a transfer moves to Transfers instead of keeping Coffee.
+    expect(
+      (await edit(coffee.id, { type: "internal_transfer", category: "Coffee" }))
+        .body,
+    ).toMatchObject({ type: "internal_transfer", category: "Transfers" });
+    // Contradictions and impossible directions are refused with a reason, and change nothing.
+    const refused = await edit(coffee.id, {
+      type: "expense",
+      category: "Income",
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/Income doesn't go with/);
+    expect((await edit(pay.id, { type: "expense" })).status).toBe(400);
+    const back = await edit(coffee.id, { type: "refund" });
+    expect(back.status).toBe(400);
+    expect(back.body.error).toMatch(/money going out/);
+    // Bulk edits check every row first.
+    const other = await add("PATEL BROS 1234", { amountCents: 1000 });
+    const bulk = await req("/transactions/bulk", "POST", {
+      ids: [other.id, coffee.id],
+      changes: { type: "refund" },
+    });
+    expect(bulk.status).toBe(400);
+    expect((await ownTransaction(db, "u", other.id)).type).toBe("expense");
   });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);

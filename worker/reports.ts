@@ -126,13 +126,20 @@ export function registerReports(app: App) {
     }
     query = querySchema.parse(query);
     // Income and Transfers are never spending, so their answer is the money that moved.
+    // Income is net: an income reversal going out (a payroll clawback) reduces it.
     const personal = query.metric === "personal",
       amountOf = (rows: Transaction[]) =>
-        (nonSpendingCategories as readonly string[]).includes(
-          query.category ?? "",
-        )
-          ? sum(rows.map((t) => moved(t, personal)))
-          : total(rows, personal);
+        query.category === "Income"
+          ? sum(
+              rows.map(
+                (t) => (t.direction === "debit" ? -1 : 1) * moved(t, personal),
+              ),
+            )
+          : (nonSpendingCategories as readonly string[]).includes(
+                query.category ?? "",
+              )
+            ? sum(rows.map((t) => moved(t, personal)))
+            : total(rows, personal);
     const db = database(c.env.DB),
       rows = await ledgerRows(db, c.get("userId"), query.from, query.to),
       filtered = rows.filter(

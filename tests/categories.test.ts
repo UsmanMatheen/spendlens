@@ -99,6 +99,12 @@ describe("Income and Transfers outside spending", () => {
     await ingest(db, "u", row("ACME CORP", 500000, { direction: "credit" }));
     await ingest(db, "u", row("INTERNAL TRANSFER TO SAVINGS", 20000));
     await ingest(db, "u", row("PATEL BROS 1234", 4000));
+    // An income reversal going out reduces income.
+    await ingest(
+      db,
+      "u",
+      row("ACME CORP PAYROLL CORRECTION", 10000, { type: "income" }),
+    );
     const ask = async (question: string) =>
       (await (
         await app.request(
@@ -115,8 +121,8 @@ describe("Income and Transfers outside spending", () => {
         )
       ).json()) as { totalCents: number; count: number };
     expect(await ask("income this month")).toMatchObject({
-      totalCents: 500000,
-      count: 1,
+      totalCents: 490000,
+      count: 2,
     });
     expect(await ask("show transfers this month")).toMatchObject({
       totalCents: 20000,
@@ -181,7 +187,9 @@ describe("income_transfers_categories migration", () => {
         ...base,
         id,
         sourceId: id,
-        sourceType: id.startsWith("demo:") ? ("manual" as const) : base.sourceType,
+        sourceType: id.startsWith("demo:")
+          ? ("manual" as const)
+          : base.sourceType,
         type,
         category,
         classificationSource,

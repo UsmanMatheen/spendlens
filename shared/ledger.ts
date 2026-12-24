@@ -115,6 +115,85 @@ export function ruleFits(category: string, type: Transaction["type"]): boolean {
     (nonSpendingCategories as readonly (string | undefined)[]).includes(c);
   return isNonSpending(category) === isNonSpending(typeCategory(type));
 }
+type TxType = Transaction["type"];
+/**
+ * Types a row's direction rules out. Money going out is never money back (refund,
+ * reimbursement); money coming in is never spending (expense, fee, interest; that is a refund).
+ * Income or a reward going out is allowed: it is a reversal, such as a payroll clawback, and
+ * reduces income. Transfers go either way.
+ */
+const notOnDebit: readonly TxType[] = ["refund", "reimbursement"],
+  notOnCredit: readonly TxType[] = ["expense", "fee", "interest"];
+/**
+ * Keeps a row's category and type coherent when you edit one of them (documented in
+ * FINANCIAL_CALCULATIONS.md, "Category and type"). The type decides how a row counts, so a
+ * category can never say one thing while the type counts another.
+ * - Choosing Income makes the type income (a reward stays a reward); Transfers makes it an
+ *   own-account transfer (a card payment stays one). Other says nothing and changes no type.
+ * - Choosing any other category on an income or transfer row makes it spending: an expense when
+ *   money went out, a refund when it came in.
+ * - Choosing a type moves a category that no longer fits (or was Other, or the old type's own
+ *   category) to the new type's own category, or Other.
+ * - Money going out is never a refund or reimbursement, and money coming in is never an
+ *   expense, fee or interest. Income going out is an income reversal and reduces income.
+ *   Changing both to things that contradict is refused.
+ * Values equal to the stored ones are not changes (the edit form sends every field). A row that
+ * neither edit touches is never refused, even if older data left it mismatched.
+ */
+export function reconcileEdit(
+  row: { direction: "debit" | "credit"; type: TxType; category: string },
+  change: { type?: TxType; category?: string },
+): { type: TxType; category: string } | { error: string } {
+  const typeChanged = change.type !== undefined && change.type !== row.type,
+    categoryChanged =
+      change.category !== undefined && change.category !== row.category;
+  if (!typeChanged && !categoryChanged)
+    return { type: row.type, category: row.category };
+  let type = typeChanged ? change.type! : row.type,
+    category = categoryChanged ? change.category! : row.category;
+  const fits = (c: string, t: TxType) => c === "Other" || ruleFits(c, t);
+  if (categoryChanged && !typeChanged) {
+    if (category === "Income")
+      type = type === "income" || type === "reward" ? type : "income";
+    else if (category === "Transfers")
+      type =
+        type === "internal_transfer" || type === "credit_card_payment"
+          ? type
+          : "internal_transfer";
+    else if (!fits(category, type))
+      type = row.direction === "credit" ? "refund" : "expense";
+  }
+  if (typeChanged && !categoryChanged) {
+    if (
+      category === "Other" ||
+      category === typeCategory(row.type) ||
+      !fits(category, type)
+    )
+      category = typeCategory(type) ?? "Other";
+  }
+  const label = type.replace(/_/g, " ");
+  if (
+    type !== row.type &&
+    row.direction === "debit" &&
+    notOnDebit.includes(type)
+  )
+    return {
+      error: `This transaction is money going out, so its type can't be ${label}. Choose expense, fee, interest, income or a transfer.`,
+    };
+  if (
+    type !== row.type &&
+    row.direction === "credit" &&
+    notOnCredit.includes(type)
+  )
+    return {
+      error: `This transaction is money coming in, so its type can't be ${label}. Choose refund for money back from a purchase, income, or a transfer.`,
+    };
+  if (!fits(category, type))
+    return {
+      error: `${category} doesn't go with the type ${label}. Income goes with income or rewards, Transfers with transfers or card payments, and every other category with spending, refunds or reimbursements.`,
+    };
+  return { type, category };
+}
 export function classify(input: TransactionInput, rules: Rule[] = []) {
   const merchant = normalizeMerchant(input.merchant ?? input.description),
     d = input.description;

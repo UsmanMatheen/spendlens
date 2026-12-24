@@ -39,7 +39,7 @@ import {
   spendingCategorySchema,
 } from "../shared/types";
 import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
-import { typeCategory } from "../shared/ledger";
+import { reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -413,23 +413,24 @@ async function editTransaction(
     });
   const { learn, applyToPast, refundPurchaseId, split, ...fields } = value,
     amount = value.amountCents ?? old.amountCents;
-  // A new type carries its own category (Income, Transfers, Fees & Interest) when the row had
-  // no real category of its own: Other, or the category the old type set. A category the user
-  // picks, or a merchant category like Groceries, stays.
-  if (
-    value.type !== undefined &&
-    value.type !== old.type &&
-    (value.category === undefined || value.category === old.category) &&
-    (old.category === "Other" || old.category === typeCategory(old.type))
-  )
-    fields.category = typeCategory(value.type) ?? "Other";
+  // Category and type stay coherent: choosing one moves the other (rules in reconcileEdit).
+  const coherent = reconcileEdit(old, {
+    type: value.type,
+    category: value.category,
+  });
+  if ("error" in coherent)
+    throw new HTTPException(400, { message: coherent.error });
+  if (coherent.type !== old.type || value.type !== undefined)
+    fields.type = coherent.type;
+  if (coherent.category !== old.category || value.category !== undefined)
+    fields.category = coherent.category as typeof fields.category;
   // Only a real change to what the row is (category, merchant or type) is the user's own
   // choice. Note, tag, split or amount edits keep the classification, so rules and re-sync
   // can still refine it. The edit form sends every field, so compare with the stored row.
   const reclassified =
-    (value.category !== undefined && value.category !== old.category) ||
-    (value.merchant !== undefined && value.merchant !== old.merchant) ||
-    (value.type !== undefined && value.type !== old.type);
+    coherent.category !== old.category ||
+    coherent.type !== old.type ||
+    (value.merchant !== undefined && value.merchant !== old.merchant);
   const updated = {
     ...fields,
     ...(split ? { split } : {}),
@@ -461,7 +462,7 @@ async function editTransaction(
     (sum(
       linked.filter((r) => !r.refund.removed).map((r) => r.refund.amountCents),
     ) > amount ||
-      !["expense", "fee", "interest"].includes(value.type ?? old.type))
+      !["expense", "fee", "interest"].includes(coherent.type))
   )
     throw new HTTPException(400, {
       message:
@@ -476,7 +477,7 @@ async function editTransaction(
   if (purchaseId) {
     const purchase = await ownTransaction(db, uid, purchaseId);
     if (
-      (value.type ?? old.type) !== "refund" ||
+      coherent.type !== "refund" ||
       !["expense", "fee", "interest"].includes(purchase.type) ||
       purchaseId === id
     )
@@ -551,7 +552,7 @@ async function editTransaction(
   let appliedToPast: number | undefined;
   if (learn) {
     const merchant = value.merchant ?? old.merchant,
-      category = value.category ?? old.category,
+      category = coherent.category,
       pattern = rulePattern(merchant);
     await db
       .insert(s.rules)
@@ -583,8 +584,15 @@ app.post("/api/transactions/bulk", async (c) => {
   const data = z
     .object({ ids: z.array(z.string()).min(1).max(100), changes: editSchema })
     .parse(await c.req.json());
-  for (const id of data.ids)
-    await ownTransaction(database(c.env.DB), c.get("userId"), id);
+  // Check every row first, so a change that does not fit one row edits none of them.
+  for (const id of data.ids) {
+    const row = await ownTransaction(database(c.env.DB), c.get("userId"), id),
+      coherent = reconcileEdit(row, data.changes);
+    if ("error" in coherent)
+      throw new HTTPException(400, {
+        message: `${row.merchant}: ${coherent.error}`,
+      });
+  }
   for (const id of data.ids)
     await editTransaction(c.env, c.get("userId"), id, data.changes);
   return c.json({ updated: data.ids.length });

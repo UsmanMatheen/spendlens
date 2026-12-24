@@ -7,6 +7,7 @@ import {
   total,
   typeCategory,
   ruleFits,
+  reconcileEdit,
 } from "../shared/ledger";
 import { analyze, detectRecurring } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
@@ -562,6 +563,128 @@ describe("category path", () => {
     expect(ruleFits("Gifts", "income")).toBe(false);
     expect(ruleFits("Income", "reward")).toBe(true);
     expect(ruleFits("Transfers", "expense")).toBe(false);
+  });
+  it("keeps a row's category and type coherent when you edit one of them", () => {
+    const debit = { direction: "debit" as const },
+      credit = { direction: "credit" as const };
+    const groceries = {
+        ...debit,
+        type: "expense" as const,
+        category: "Groceries",
+      },
+      pay = { ...credit, type: "income" as const, category: "Income" },
+      coffee = { ...debit, type: "expense" as const, category: "Coffee" };
+    // Choosing a category sets the type that goes with it.
+    expect(
+      reconcileEdit(
+        { ...credit, type: "refund", category: "Amazon" },
+        { category: "Income" },
+      ),
+    ).toEqual({ type: "income", category: "Income" });
+    expect(reconcileEdit(groceries, { category: "Transfers" })).toEqual({
+      type: "internal_transfer",
+      category: "Transfers",
+    });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "credit_card_payment", category: "Transfers" },
+        { category: "Transfers" },
+      ),
+    ).toEqual({ type: "credit_card_payment", category: "Transfers" });
+    expect(reconcileEdit(pay, { category: "Groceries" })).toEqual({
+      type: "refund",
+      category: "Groceries",
+    });
+    expect(
+      reconcileEdit(
+        { ...debit, type: "internal_transfer", category: "Transfers" },
+        { category: "Rent" },
+      ),
+    ).toEqual({ type: "expense", category: "Rent" });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "reward", category: "Income" },
+        { category: "Income" },
+      ),
+    ).toEqual({ type: "reward", category: "Income" });
+    // Other says nothing about the type; spending rows keep theirs.
+    expect(reconcileEdit(pay, { category: "Other" })).toEqual({
+      type: "income",
+      category: "Other",
+    });
+    expect(reconcileEdit(groceries, { category: "Coffee" })).toEqual({
+      type: "expense",
+      category: "Coffee",
+    });
+    // Choosing a type moves a category that no longer fits.
+    expect(reconcileEdit(coffee, { type: "internal_transfer" })).toEqual({
+      type: "internal_transfer",
+      category: "Transfers",
+    });
+    expect(reconcileEdit(pay, { type: "refund" })).toEqual({
+      type: "refund",
+      category: "Other",
+    });
+    expect(
+      reconcileEdit(
+        { ...debit, type: "expense", category: "Other" },
+        { type: "fee" },
+      ),
+    ).toEqual({ type: "fee", category: "Fees & Interest" });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "refund", category: "Amazon" },
+        { type: "reimbursement" },
+      ),
+    ).toEqual({ type: "reimbursement", category: "Amazon" });
+    // The form sends unchanged fields too; they are not a change.
+    expect(
+      reconcileEdit(coffee, { type: "expense", category: "Coffee" }),
+    ).toEqual({ type: "expense", category: "Coffee" });
+    // Money going out filed as income is an income reversal (a payroll clawback): it leaves
+    // spending and reduces income.
+    expect(reconcileEdit(coffee, { type: "income" })).toEqual({
+      type: "income",
+      category: "Income",
+    });
+    expect(reconcileEdit(groceries, { category: "Income" })).toEqual({
+      type: "income",
+      category: "Income",
+    });
+    // Money going out is never money back, and money coming in is never an expense.
+    expect(reconcileEdit(coffee, { type: "refund" })).toMatchObject({
+      error: expect.stringMatching(/going out/),
+    });
+    expect(reconcileEdit(pay, { type: "expense" })).toMatchObject({
+      error: expect.stringMatching(/coming in/),
+    });
+    // Both changed and contradicting each other.
+    expect(
+      reconcileEdit(
+        { ...credit, type: "refund", category: "Amazon" },
+        { type: "income", category: "Groceries" },
+      ),
+    ).toMatchObject({ error: expect.stringMatching(/Groceries.*income/) });
+    // Sent alongside a new type, the unchanged category is not a choice, so it moves.
+    expect(reconcileEdit(pay, { type: "refund", category: "Income" })).toEqual({
+      type: "refund",
+      category: "Other",
+    });
+    expect(
+      reconcileEdit(groceries, { type: "internal_transfer", category: "Rent" }),
+    ).toMatchObject({ error: expect.any(String) });
+    // Both changed and coherent.
+    expect(reconcileEdit(pay, { type: "refund", category: "Gifts" })).toEqual({
+      type: "refund",
+      category: "Gifts",
+    });
+    // An untouched row with an old mismatch (a bank fee refund) is not rejected.
+    expect(
+      reconcileEdit(
+        { ...credit, type: "fee", category: "Fees & Interest" },
+        { category: "Fees & Interest" },
+      ),
+    ).toEqual({ type: "fee", category: "Fees & Interest" });
   });
   it("keeps refunds and reimbursements with their purchase category, out of Income", () => {
     expect(

@@ -111,11 +111,9 @@ test("adding income by hand files it under Income and leaves spending alone", as
   await expect(page.locator(".metric.featured>strong")).toHaveText("$82.10");
 });
 
-// Broken (release QA 2026-12-24): choosing Income or Transfers as the category of an
-// expense keeps it counted as spending, so the report lists "Income" under where the
-// month went. Expected: a non-spending category moves the row out of spending (or the
-// type follows the category), and the report never shows Income as spending.
-test.fixme("recategorizing an expense as Income takes it out of spending", async ({
+// Choosing Income as the category of an expense makes its type income (an income reversal),
+// so it leaves spending and the report never shows Income as spending.
+test("recategorizing an expense as Income takes it out of spending", async ({
   page,
 }) => {
   await signUp(page, "QA Recat Income", "recinc");
