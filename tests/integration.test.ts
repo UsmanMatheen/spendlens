@@ -333,6 +333,51 @@ describe("real SQLite ledger integration", () => {
     expect((await ownTransaction(db, "u", result.id)).excluded).toBe(true);
     expect(total(await db.select().from(s.transactions))).toBe(7532);
   });
+  it("predicts each preview row's category with the commit classifier without saving it as a choice", async () => {
+    const db = database(env.DB);
+    await db.insert(s.rules).values({
+      id: "r1",
+      userId: "u",
+      pattern: "corner bakery",
+      merchant: "Corner Bakery",
+      category: "Groceries",
+    });
+    const response = await req("/imports/preview", "POST", {
+      accountId: "a",
+      filename: "predict.csv",
+      hash: "c".repeat(64),
+      sourceType: "csv",
+      rows: [
+        input({ sourceType: "csv", description: "CORNER BAKERY 5521" }),
+        input({ sourceType: "csv", description: "STARBUCKS 1182" }),
+        input({ sourceType: "csv", description: "Mystery Vendor" }),
+      ],
+    });
+    const preview = (await response.json()) as {
+      id: string;
+      rows: {
+        category?: string;
+        prediction: { category: string; classificationSource: string };
+      }[];
+    };
+    expect(preview.rows.map((r) => r.prediction)).toMatchObject([
+      { category: "Groceries", classificationSource: "rule" },
+      { category: "Coffee", classificationSource: "keyword" },
+      { category: "Other", classificationSource: "review" },
+    ]);
+    // The prediction is not the user's category: sending the rows back must not pin them.
+    expect(preview.rows.every((r) => r.category === undefined)).toBe(true);
+    expect(await db.select().from(s.transactions)).toHaveLength(0);
+    await req("/imports/" + preview.id + "/commit", "POST", {
+      rows: preview.rows,
+    });
+    const committed = await db.select().from(s.transactions);
+    expect(committed.map((t) => t.classificationSource).sort()).toEqual([
+      "keyword",
+      "review",
+      "rule",
+    ]);
+  });
   it("previews, commits, replays and deletes imports without deleting supported canonicals", async () => {
     const db = database(env.DB);
     await ingest(db, "u", input());
