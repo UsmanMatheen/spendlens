@@ -11,6 +11,7 @@ import {
   invalidateOp,
 } from "./store";
 import * as s from "./schema";
+import { nonSpendingCategories } from "../shared/types";
 function similarity(a: number[], b: number[]) {
   if (a.length !== b.length || !a.length) return 0;
   let dot = 0,
@@ -52,11 +53,15 @@ export function registerClassification(
           "Hourly AI allowance reached. Manual classification remains available.",
       });
     const provider = new WorkersAIProvider(c.env, uid),
-      rules = await db
+      allRules = await db
         .select()
         .from(s.rules)
         .where(and(eq(s.rules.userId, uid), eq(s.rules.active, true)))
         .limit(50);
+    // Suggestions are spending categories only: Income and Transfers come from the type.
+    const rules = allRules.filter(
+      (r) => !(nonSpendingCategories as readonly string[]).includes(r.category),
+    );
     let suggestion: { category: string; confidence: number } | undefined,
       source = "ai";
     if (rules.length) {

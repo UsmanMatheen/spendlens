@@ -3,7 +3,24 @@ import { testDatabase } from "./d1";
 import { database, ingest } from "../worker/store";
 import * as s from "../worker/schema";
 import { transactionInput } from "../shared/types";
+import { WorkersAIProvider } from "../worker/ai";
+import { app } from "../worker/index";
+import type { Env } from "../worker/env";
 let fixture: ReturnType<typeof testDatabase>;
+const env = () =>
+  ({
+    DB: fixture.binding,
+    APP_URL: "http://localhost:5173",
+    BETTER_AUTH_SECRET: "test-secret-with-at-least-thirty-two-characters",
+    TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
+    PLAID_ENV: "sandbox",
+    AI_ENABLED: "false",
+    DEMO_ENABLED: "false",
+    AI_TEXT_MODEL: "text",
+    AI_VISION_MODEL: "vision",
+    AI_EMBEDDING_MODEL: "embedding",
+    INTERNAL_USER: "u",
+  }) as Env;
 beforeEach(async () => {
   fixture = testDatabase();
   const db = database(fixture.binding);
@@ -62,5 +79,64 @@ describe("type categories when saving", () => {
       category: "Income",
       classificationSource: "type",
     });
+  });
+});
+describe("Income and Transfers outside spending", () => {
+  it("answers an Income question with the money received, and spending questions without it", async () => {
+    const db = database(fixture.binding);
+    const month = new Date().toISOString().slice(0, 7);
+    const row = (description: string, amountCents: number, extra = {}) =>
+      transactionInput.parse({
+        accountId: "checking",
+        date: month + "-01",
+        description,
+        amountCents,
+        sourceType: "csv",
+        sourceId: description,
+        ...extra,
+      });
+    await ingest(db, "u", row("ACME CORP", 500000, { direction: "credit" }));
+    await ingest(db, "u", row("INTERNAL TRANSFER TO SAVINGS", 20000));
+    await ingest(db, "u", row("PATEL BROS 1234", 4000));
+    const ask = async (question: string) =>
+      (await (
+        await app.request(
+          "http://localhost:5173/api/query",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Origin: "http://localhost:5173",
+            },
+            body: JSON.stringify({ question }),
+          },
+          env(),
+        )
+      ).json()) as { totalCents: number; count: number };
+    expect(await ask("income this month")).toMatchObject({
+      totalCents: 500000,
+      count: 1,
+    });
+    expect(await ask("show transfers this month")).toMatchObject({
+      totalCents: 20000,
+      count: 1,
+    });
+    expect((await ask("spending this month")).totalCents).toBe(4000);
+  });
+  it("never lets AI suggest Income or Transfers", async () => {
+    const e = env();
+    e.AI_ENABLED = "true";
+    let prompt = "";
+    e.AI = {
+      run: async (_model: string, payload: unknown) => {
+        prompt = JSON.stringify(payload);
+        return { response: '{"category":"Income","confidence":0.9}' };
+      },
+    } as unknown as Env["AI"];
+    await expect(
+      new WorkersAIProvider(e, "u").classifyTransaction("ACME PAYROLL"),
+    ).rejects.toThrow("AI_INVALID_OUTPUT");
+    expect(prompt).not.toContain("Income");
+    expect(prompt).not.toContain("Transfers");
   });
 });

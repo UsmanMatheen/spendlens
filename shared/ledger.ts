@@ -18,6 +18,15 @@ export function spend(
   if (t.type === "refund") return -amount;
   return spendingTypes.has(t.type) ? amount : 0;
 }
+/**
+ * The amount a row moved, whatever its type: for totals of money received or transferred
+ * (Income, Transfers), which spending totals leave out. Same exclusions as `spend`.
+ */
+export function moved(t: Transaction, personal = true, includePending = false) {
+  if (t.removed || t.excluded || t.duplicateOf || (t.pending && !includePending))
+    return 0;
+  return personal ? t.personalCents : t.amountCents;
+}
 export const total = (
   ts: Transaction[],
   personal = true,
