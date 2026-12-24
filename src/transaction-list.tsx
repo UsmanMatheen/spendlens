@@ -4,7 +4,7 @@ import { money } from "../shared/money";
 
 /** Money coming in, money moving between your own accounts, or money going out. */
 export type Flow = "in" | "transfer" | "out";
-export function flow(type: Transaction["type"]): Flow {
+export function flow(type: string): Flow {
   if (["income", "refund", "reward", "reimbursement"].includes(type))
     return "in";
   if (type === "internal_transfer" || type === "credit_card_payment")

@@ -1,5 +1,5 @@
-import { TransactionList } from "./transaction-list";
-import { Fragment, useState } from "react";
+import { TransactionList, flow } from "./transaction-list";
+import { Fragment, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
@@ -39,7 +39,7 @@ import {
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
-import { normalizeMerchant, typeCategory } from "../shared/ledger";
+import { normalizeMerchant, ruleFits, typeCategory } from "../shared/ledger";
 // Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
 const plaidPrimaries = [
   "GOVERNMENT_AND_NON_PROFIT",
@@ -366,15 +366,17 @@ export function TransactionEditor({
   const query = useData<Transaction>(
     id ? "/transactions/" + id : "/transactions?size=1",
   );
+  // The add form reports its type, so the title says what is being added.
+  const [newType, setNewType] = useState<Transaction["type"]>("expense");
   return (
     <Modal
       open
       onClose={onClose}
-      title={id ? "A closer look" : "Add an expense"}
+      title={id ? "A closer look" : addWording(newType).title}
       description={
         id
           ? "Every detail, down to your share."
-          : "Cash, a missing charge, or a little something along the way."
+          : addDescriptions[flow(newType)]
       }
       wide
     >
@@ -387,28 +389,72 @@ export function TransactionEditor({
           key={id ?? "new"}
           transaction={id ? query.data : undefined}
           onClose={onClose}
+          onTypeChange={setNewType}
         />
       )}
     </Modal>
   );
 }
+/** What to call a row being added, by its type: the dialog title, button and toast follow it. */
+function addWording(type: string) {
+  switch (flow(type)) {
+    case "in":
+      return type === "refund"
+        ? {
+            title: "Add a refund",
+            button: "Add refund",
+            done: "Refund added",
+          }
+        : type === "reimbursement"
+          ? {
+              title: "Add a reimbursement",
+              button: "Add reimbursement",
+              done: "Reimbursement added",
+            }
+          : {
+              title: "Add income",
+              button: "Add income",
+              done: "Income added",
+            };
+    case "transfer":
+      return {
+        title: "Add a transfer",
+        button: "Add transfer",
+        done: "Transfer added",
+      };
+    default:
+      return {
+        title: "Add an expense",
+        button: "Add expense",
+        done: "Expense added",
+      };
+  }
+}
+const addDescriptions = {
+  in: "Money you received that isn’t in a statement yet.",
+  transfer:
+    "Money moving between your own accounts. It never counts as spending.",
+  out: "Cash, a missing charge, or a little something along the way.",
+};
 function TransactionForm({
   transaction: t,
   onClose,
+  onTypeChange,
 }: {
   transaction?: Transaction;
   onClose: () => void;
+  onTypeChange?: (type: Transaction["type"]) => void;
 }) {
   const { bootstrap } = useApp(),
     [tab, setTab] = useState("details"),
     [mergeId, setMergeId] = useState(""),
-    [error, setError] = useState(""),
-    [categoryTouched, setCategoryTouched] = useState(false);
+    [error, setError] = useState("");
   const {
     register,
     handleSubmit,
     watch,
     setValue,
+    getValues,
     formState: { dirtyFields },
   } = useForm<FormValues>({
     defaultValues: {
@@ -438,6 +484,7 @@ function TransactionForm({
       refundPurchaseId: "",
     },
   });
+  const previousType = useRef<Transaction["type"]>(t?.type ?? "expense");
   const action = useAction(async (data: FormValues) => {
     const amount = cents(data.amount);
     if (amount < 0)
@@ -529,6 +576,9 @@ function TransactionForm({
   const pastCount = learn
     ? Math.max(0, (rulePreview.data?.count ?? 0) - (selfCounted ? 1 : 0))
     : 0;
+  // Transfers are your own money moving, so there is no share to split.
+  const type = watch("type"),
+    kind = flow(type);
   const splitMode = watch("splitMode"),
     amount = watch("amount"),
     splitValue = watch("splitValue");
@@ -693,7 +743,7 @@ function TransactionForm({
                       ?.appliedToPast ?? 0;
                   toast.success(
                     !t
-                      ? "Expense added"
+                      ? addWording(data.type).done
                       : past
                         ? `Transaction updated. Updated ${past} past transaction${past === 1 ? "" : "s"}`
                         : "Transaction updated",
@@ -755,12 +805,7 @@ function TransactionForm({
             </label>
             <label>
               Category
-              <select
-                aria-label="Category"
-                {...register("category", {
-                  onChange: () => setCategoryTouched(true),
-                })}
-              >
+              <select aria-label="Category" {...register("category")}>
                 <CategoryOptions />
               </select>
             </label>
@@ -768,15 +813,21 @@ function TransactionForm({
               Transaction type
               <select
                 {...register("type", {
-                  // A new row's category follows its type (Income, Transfers, Fees & Interest)
-                  // until the user picks one themselves.
+                  // The category follows the type (Income, Transfers, Fees & Interest) when the
+                  // row has none of its own (Other, or the old type's category) or its category
+                  // no longer fits the type. The server applies the same rule on save, so the
+                  // dialog shows the result right away.
                   onChange: (e) => {
-                    if (!t && !categoryTouched)
-                      setValue(
-                        "category",
-                        typeCategory(e.target.value as Transaction["type"]) ??
-                          "Other",
-                      );
+                    const next = e.target.value as Transaction["type"],
+                      current = getValues("category");
+                    if (
+                      current === "Other" ||
+                      current === typeCategory(previousType.current) ||
+                      !ruleFits(current, next)
+                    )
+                      setValue("category", typeCategory(next) ?? "Other");
+                    previousType.current = next;
+                    onTypeChange?.(next);
                   },
                 })}
               >
@@ -788,44 +839,46 @@ function TransactionForm({
               </select>
             </label>
           </div>
-          <div className="split-box">
-            <div>
-              <span className="eyebrow">WHAT’S REALLY YOURS</span>
-              <h3>
-                Your share <strong>{money(preview)}</strong>
-              </h3>
-            </div>
-            <div className="form-grid">
-              <label>
-                Split this expense
-                <select {...register("splitMode")}>
-                  <option value="mine">Mine · 100%</option>
-                  <option value="equal">Split equally</option>
-                  <option value="percent">Custom percentage</option>
-                  <option value="amount">My dollar amount</option>
-                  <option value="others">Entirely someone else’s</option>
-                </select>
-              </label>
-              {["equal", "percent", "amount"].includes(splitMode) && (
+          {kind !== "transfer" && (
+            <div className="split-box">
+              <div>
+                <span className="eyebrow">WHAT’S REALLY YOURS</span>
+                <h3>
+                  Your share <strong>{money(preview)}</strong>
+                </h3>
+              </div>
+              <div className="form-grid">
                 <label>
-                  {splitMode === "equal"
-                    ? "Number of people"
-                    : splitMode === "percent"
-                      ? "My percentage"
-                      : "My amount ($)"}
-                  <input
-                    inputMode="decimal"
-                    required
-                    {...register("splitValue")}
-                  />
+                  {kind === "in" ? "Split this amount" : "Split this expense"}
+                  <select {...register("splitMode")}>
+                    <option value="mine">Mine · 100%</option>
+                    <option value="equal">Split equally</option>
+                    <option value="percent">Custom percentage</option>
+                    <option value="amount">My dollar amount</option>
+                    <option value="others">Entirely someone else’s</option>
+                  </select>
                 </label>
-              )}
+                {["equal", "percent", "amount"].includes(splitMode) && (
+                  <label>
+                    {splitMode === "equal"
+                      ? "Number of people"
+                      : splitMode === "percent"
+                        ? "My percentage"
+                        : "My amount ($)"}
+                    <input
+                      inputMode="decimal"
+                      required
+                      {...register("splitValue")}
+                    />
+                  </label>
+                )}
+              </div>
+              <small>
+                Original statement amount stays intact. Equal splits assign
+                remainder cents starting with you.
+              </small>
             </div>
-            <small>
-              Original statement amount stays intact. Equal splits assign
-              remainder cents starting with you.
-            </small>
-          </div>
+          )}
           <label>
             Notes
             <textarea rows={2} maxLength={2000} {...register("notes")} />
@@ -890,7 +943,7 @@ function TransactionForm({
                 ? "Saving…"
                 : t
                   ? "Save & confirm"
-                  : "Add expense"}
+                  : addWording(type).button}
               <ArrowUpRight size={16} />
             </button>
           </div>
