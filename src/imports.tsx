@@ -571,7 +571,7 @@ export default function Imports() {
                 <tbody>
                   {preview.rows.map((r, i) => (
                     <tr key={i}>
-                      <td>
+                      <td data-label="Date">
                         <input
                           aria-label={`Row ${i + 1} date`}
                           type="date"
@@ -588,7 +588,7 @@ export default function Imports() {
                           }
                         />
                       </td>
-                      <td>
+                      <td data-label="Description">
                         <input
                           aria-label={`Row ${i + 1} description`}
                           value={r.description}
@@ -604,7 +604,7 @@ export default function Imports() {
                           }
                         />
                       </td>
-                      <td>
+                      <td data-label="Category">
                         <select
                           aria-label={`Row ${i + 1} category`}
                           aria-describedby={`row-${i}-category-source`}
@@ -648,7 +648,7 @@ export default function Imports() {
                               ] ?? r.prediction?.classificationSource)}
                         </small>
                       </td>
-                      <td>
+                      <td data-label="Amount ($)">
                         <input
                           aria-label={`Row ${i + 1} amount`}
                           type="number"
@@ -674,7 +674,7 @@ export default function Imports() {
                           }}
                         />
                       </td>
-                      <td>
+                      <td data-label="Direction">
                         <select
                           aria-label={`Row ${i + 1} direction`}
                           value={r.direction}

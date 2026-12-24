@@ -3649,6 +3649,15 @@ main {
   .preview-rows td {
     padding: 0;
   }
+  /* The column header, shown above each field since the table head is hidden here. */
+  .preview-rows td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+  }
   .preview-rows td:nth-child(3) {
     grid-column: span 2;
   }
