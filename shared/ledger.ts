@@ -1,4 +1,5 @@
 import type { Transaction, TransactionInput, Rule } from "./types";
+import { nonSpendingCategories } from "./types";
 import { sum } from "./money";
 import { sameFamily } from "./categories";
 export const spendingTypes = new Set(["expense", "fee", "interest"]);
@@ -23,7 +24,12 @@ export function spend(
  * (Income, Transfers), which spending totals leave out. Same exclusions as `spend`.
  */
 export function moved(t: Transaction, personal = true, includePending = false) {
-  if (t.removed || t.excluded || t.duplicateOf || (t.pending && !includePending))
+  if (
+    t.removed ||
+    t.excluded ||
+    t.duplicateOf ||
+    (t.pending && !includePending)
+  )
     return 0;
   return personal ? t.personalCents : t.amountCents;
 }
@@ -97,6 +103,18 @@ export function typeCategory(
       return undefined;
   }
 }
+/**
+ * Whether a merchant rule's category may file a row of this type. Rules stay on their side of
+ * the line: an Income or Transfers rule files only income, reward, transfer and card-payment
+ * rows; a spending rule files every other type (refunds and reimbursements included, since they
+ * sit with their purchase) and never moves money received or transferred. Used by `classify`
+ * and by refiling past rows, so both agree. Your own choice on a row is not limited by this.
+ */
+export function ruleFits(category: string, type: Transaction["type"]): boolean {
+  const isNonSpending = (c: string | undefined) =>
+    (nonSpendingCategories as readonly (string | undefined)[]).includes(c);
+  return isNonSpending(category) === isNonSpending(typeCategory(type));
+}
 export function classify(input: TransactionInput, rules: Rule[] = []) {
   const merchant = normalizeMerchant(input.merchant ?? input.description),
     d = input.description;
@@ -121,12 +139,12 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
     (r) => r.active && r.pattern === merchant.toLowerCase(),
   );
   // Category path, most trusted first (documented in AI_PIPELINE.md):
-  // 1 your choice, 2 your learned rule, 3 the type's own category (Income, Transfers,
-  // Fees & Interest), 4 a confident bank category (a keyword in the same family refines it),
+  // 1 your choice, 2 your learned rule (only on its side of the line, see `ruleFits`), 3 the
+  // type's own category (Income, Transfers, Fees & Interest), 4 a confident bank category (a keyword in the same family refines it),
   // 5 the app's keywords, 6 a less certain bank category, 7 Other for a refund or
   // reimbursement with no merchant match, 8 Other for review.
-  // Keywords and bank categories never produce Income or Transfers, so a spending row can only
-  // land there by your choice or rule.
+  // Keywords, bank categories and rules never put a spending row into Income or Transfers, or
+  // money received or transferred into a spending category; only your own choice can.
   // Optional AI suggestions happen later, on request, and always need your confirmation.
   const bank = input.bankCategory?.category
       ? {
@@ -139,7 +157,8 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
   let category: string, source: string, certainty: number;
   if (input.category)
     [category, source, certainty] = [input.category, "user", 1];
-  else if (rule) [category, source, certainty] = [rule.category, "rule", 1];
+  else if (rule && ruleFits(rule.category, type))
+    [category, source, certainty] = [rule.category, "rule", 1];
   else if (byType) [category, source, certainty] = [byType, "type", 0.96];
   else if (bank && bank.confidence >= 0.9)
     [category, source, certainty] =

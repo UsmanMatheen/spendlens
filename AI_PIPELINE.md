@@ -31,7 +31,7 @@ Prompts explicitly mark all financial document text and questions as untrusted d
 Each transaction's category comes from the first step that applies. The ledger records which step it was, and the transaction details show it under Source & evidence.
 
 1. **Your choice:** a category you saved on the transaction.
-2. **Your learned rule:** a merchant you taught with "remember this".
+2. **Your learned rule:** a merchant you taught with "remember this", on its side of the line only (`ruleFits` in `shared/ledger.ts`). An Income or Transfers rule files only income, reward, transfer and card-payment rows; a spending rule files every other type, refunds and reimbursements included, and never turns pay or a transfer into spending. A rule that does not fit falls through to the next steps. Applying a rule to past rows uses the same check.
 3. **The transaction type's own category:** income and rewards/cashback are **Income**; transfers between your accounts and credit-card payments are **Transfers**; fees and interest are **Fees & Interest**. The source shows as "type". A keyword or bank category in the description never overrides this, so "Comcast payroll" stays Income.
 4. **Confident bank category:** Plaid's personal finance category at high or very high confidence (`shared/categories.ts` maps Plaid codes to SpendLens categories). Inside one family (food, transport, home, entertainment, shopping, health) a keyword match refines it, for example Plaid's "TV and movies" becomes Streaming for Netflix. Across families the bank wins, so "Shell Beach Grill" stays a restaurant.
 5. **SpendLens keywords:** built-in merchant patterns.
@@ -39,7 +39,7 @@ Each transaction's category comes from the first step that applies. The ledger r
 7. **Other for a refund or reimbursement:** when no merchant step matched, without review. Refunds and reimbursements otherwise keep the merchant's category from steps 4 to 6, so they sit with the purchase they relate to; linking a refund to its purchase copies the purchase's category.
 8. **Other:** flagged for review. An optional AI suggestion can be requested here, described below; you confirm it.
 
-Income and Transfers are not spending categories. Keywords, bank categories and AI suggestions never produce them, so a spending transaction (expense, fee, interest) lands there only by your choice or your rule. A credit on a credit-card account with no type is a refund, not income, and is classified as one.
+Income and Transfers are not spending categories. Keywords, bank categories, rules and AI suggestions never put a spending transaction (expense, fee, interest) there, or money received or transferred into a spending category; only your own choice on the row can. A credit on a credit-card account with no type is a refund, not income, and is classified as one.
 
 **Plaid mapping rules.** SpendLens requests Plaid's PFCv2 taxonomy. Every Plaid detailed code is either mapped in `plaidDetailed` or listed in `plaidUnmapped` on purpose; a test checks both against Plaid's published taxonomy (`tests/fixtures/plaid-pfc.txt`), so a new Plaid code fails the build instead of being silently ignored. Plaid's category also sets the transaction type (card payment, own-account transfer, income, fee, interest); "other" transfers, wires and cash withdrawals are left to the description, because they may be money paid to someone else. The raw bank label (Plaid code or CSV category text) is stored on each transaction as `bank_category`, so the mapping can be audited or changed without re-syncing.
 

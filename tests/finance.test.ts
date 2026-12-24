@@ -6,6 +6,7 @@ import {
   normalizeMerchant,
   total,
   typeCategory,
+  ruleFits,
 } from "../shared/ledger";
 import { analyze, detectRecurring } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
@@ -489,9 +490,13 @@ describe("category path", () => {
       type: "reward",
       category: "Income",
     });
-    expect(classify(row({ description: "CHASE CREDIT CARD PAYMENT" }))).toMatchObject(
-      { type: "credit_card_payment", category: "Transfers", review: false },
-    );
+    expect(
+      classify(row({ description: "CHASE CREDIT CARD PAYMENT" })),
+    ).toMatchObject({
+      type: "credit_card_payment",
+      category: "Transfers",
+      review: false,
+    });
     expect(
       classify(row({ description: "INTERNAL TRANSFER TO SAVINGS" })),
     ).toMatchObject({ type: "internal_transfer", category: "Transfers" });
@@ -508,23 +513,55 @@ describe("category path", () => {
         }),
       ),
     ).toMatchObject({ category: "Transfers" });
-    // Your choice and your rule still win.
-    expect(
-      credit("ACME CORP PAYROLL", { category: "Gifts" }),
-    ).toMatchObject({ category: "Gifts", classificationSource: "user" });
+    // Your choice always wins.
+    expect(credit("ACME CORP PAYROLL", { category: "Gifts" })).toMatchObject({
+      category: "Gifts",
+      classificationSource: "user",
+    });
+    // A rule applies only on its side of the line: a spending rule never turns pay into spending...
+    const rule = (pattern: string, category: string) => ({
+      id: "r",
+      userId: "u",
+      pattern,
+      merchant: "M",
+      category,
+      active: true,
+      timesApplied: 0,
+    });
     expect(
       classify(row({ description: "ACME CORP PAYROLL", direction: "credit" }), [
-        {
-          id: "r",
-          userId: "u",
-          pattern: "acme corp payroll",
-          merchant: "Acme",
-          category: "Gifts",
-          active: true,
-          timesApplied: 0,
-        },
+        rule("acme corp payroll", "Gifts"),
       ]),
-    ).toMatchObject({ category: "Gifts", classificationSource: "rule" });
+    ).toMatchObject({ category: "Income", classificationSource: "type" });
+    // ...an Income or Transfers rule never turns spending into Income...
+    expect(
+      classify(row({ description: "ACME STORE" }), [
+        rule("acme store", "Income"),
+      ]),
+    ).toMatchObject({
+      type: "expense",
+      category: "Other",
+      classificationSource: "review",
+    });
+    // ...but each applies to rows on its own side, and a spending rule still files refunds.
+    expect(
+      classify(row({ description: "ACME CORP PAYROLL", direction: "credit" }), [
+        rule("acme corp payroll", "Transfers"),
+      ]),
+    ).toMatchObject({ category: "Transfers", classificationSource: "rule" });
+    expect(
+      classify(row({ description: "ACME STORE REFUND", direction: "credit" }), [
+        rule("acme store refund", "Gifts"),
+      ]),
+    ).toMatchObject({
+      type: "refund",
+      category: "Gifts",
+      classificationSource: "rule",
+    });
+    expect(ruleFits("Gifts", "refund")).toBe(true);
+    expect(ruleFits("Gifts", "income")).toBe(false);
+    expect(ruleFits("Income", "reward")).toBe(true);
+    expect(ruleFits("Transfers", "expense")).toBe(false);
   });
   it("keeps refunds and reimbursements with their purchase category, out of Income", () => {
     expect(
