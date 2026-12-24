@@ -37,6 +37,7 @@ import {
   categories,
 } from "../shared/types";
 import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
+import { typeCategory } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -409,6 +410,16 @@ async function editTransaction(
     });
   const { learn, applyToPast, refundPurchaseId, split, ...fields } = value,
     amount = value.amountCents ?? old.amountCents;
+  // A new type carries its own category (Income, Transfers, Fees & Interest) when the row had
+  // no real category of its own: Other, or the category the old type set. A category the user
+  // picks, or a merchant category like Groceries, stays.
+  if (
+    value.type !== undefined &&
+    value.type !== old.type &&
+    (value.category === undefined || value.category === old.category) &&
+    (old.category === "Other" || old.category === typeCategory(old.type))
+  )
+    fields.category = typeCategory(value.type) ?? "Other";
   // Only a real change to what the row is (category, merchant or type) is the user's own
   // choice. Note, tag, split or amount edits keep the classification, so rules and re-sync
   // can still refine it. The edit form sends every field, so compare with the stored row.

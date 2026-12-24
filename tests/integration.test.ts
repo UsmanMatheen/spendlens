@@ -224,6 +224,36 @@ describe("real SQLite ledger integration", () => {
       });
     }
   });
+  it("moves the category with a type change only when it was Other or the old type's category", async () => {
+    const db = database(env.DB),
+      add = (description: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description, sourceId: description, ...extra }),
+        );
+    const other = await add("Mystery Vendor"),
+      meat = await add("Fresh Meat Factory"),
+      pay = await add("Acme Payroll", { type: "income", direction: "credit" }),
+      chosen = await add("Acme Bonus", { type: "income", direction: "credit" });
+    expect((await ownTransaction(db, "u", pay.id)).category).toBe("Income");
+    const edit = async (id: string, body: Record<string, unknown>) =>
+      (await (await req("/transactions/" + id, "PATCH", body)).json()) as {
+        category: string;
+      };
+    // The edit form sends the unchanged category along with the new type.
+    expect(
+      (await edit(other.id, { type: "internal_transfer", category: "Other" }))
+        .category,
+    ).toBe("Transfers");
+    expect((await edit(meat.id, { type: "income" })).category).toBe(
+      "Meat & Seafood",
+    );
+    expect((await edit(pay.id, { type: "expense" })).category).toBe("Other");
+    expect(
+      (await edit(chosen.id, { type: "expense", category: "Gifts" })).category,
+    ).toBe("Gifts");
+  });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);
     const first = await ingest(
