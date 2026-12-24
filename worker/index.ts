@@ -869,14 +869,21 @@ app.post("/api/budgets", async (c) => {
   return c.json({ saved: true });
 });
 app.delete("/api/budgets/:id", async (c) => {
-  await database(c.env.DB)
-    .delete(s.budgets)
-    .where(
-      and(
-        eq(s.budgets.userId, c.get("userId")),
-        eq(s.budgets.id, c.req.param("id")),
-      ),
-    );
+  const db = database(c.env.DB),
+    uid = c.get("userId"),
+    own = and(eq(s.budgets.userId, uid), eq(s.budgets.id, c.req.param("id"))),
+    budget = await db.select().from(s.budgets).where(own).get();
+  // Deleting a budget that is gone (or not yours) changes nothing, so it leaves no audit entry.
+  if (budget)
+    await batch(db, [
+      db.delete(s.budgets).where(own),
+      auditOp(db, uid, "budget.deleted", budget.id, {
+        month: budget.month,
+        category: budget.category,
+        amountCents: budget.amountCents,
+      }),
+      invalidateOp(db, uid),
+    ]);
   return c.json({ deleted: true });
 });
 app.get("/api/rules", async (c) =>

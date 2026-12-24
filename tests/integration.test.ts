@@ -499,6 +499,45 @@ describe("authorization and untrusted input", () => {
     });
     expect((await db.select().from(s.budgets))[0].userId).toBe("u");
   });
+  it("deletes only the user's own budget, audits it and marks snapshots stale", async () => {
+    const db = database(env.DB);
+    await db.insert(s.budgets).values([
+      {
+        id: "mine",
+        userId: "u",
+        month: "2026-09",
+        category: "Overall",
+        amountCents: 100,
+      },
+      {
+        id: "theirs",
+        userId: "v",
+        month: "2026-09",
+        category: "Overall",
+        amountCents: 100,
+      },
+    ]);
+    await db.insert(s.snapshots).values({
+      id: "snap",
+      userId: "u",
+      month: "2026-09",
+      facts: {},
+      stale: false,
+      createdAt: "",
+    });
+    expect((await req("/budgets/theirs", "DELETE")).status).toBe(200);
+    expect(await db.select().from(s.budgets)).toHaveLength(2);
+    expect((await req("/budgets/mine", "DELETE")).status).toBe(200);
+    expect((await db.select().from(s.budgets)).map((b) => b.id)).toEqual([
+      "theirs",
+    ]);
+    const audit = await db
+      .select()
+      .from(s.audit)
+      .where(eq(s.audit.action, "budget.deleted"));
+    expect(audit.map((a) => [a.userId, a.entityId])).toEqual([["u", "mine"]]);
+    expect((await db.select().from(s.snapshots))[0].stale).toBe(true);
+  });
   it("encrypts tokens with owner binding and rejects tampering", async () => {
     const encrypted = await encryptToken("access-secret", key, "u");
     expect(encrypted).not.toContain("access-secret");
