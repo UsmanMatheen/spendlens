@@ -22,6 +22,7 @@ import {
 import { api, useData, useAction, send, type TransactionPage } from "./api";
 import {
   sourceLabels,
+  CategoryOptions,
   useApp,
   Modal,
   Card,
@@ -31,7 +32,6 @@ import {
   ErrorState,
 } from "./components";
 import {
-  categories,
   type Transaction,
   type Split,
   type Source,
@@ -195,9 +195,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
             onChange={(e) => setFilter("category", e.target.value)}
           >
             <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
+            <CategoryOptions />
           </select>
           <a href="/api/export?format=csv" className="button secondary small">
             <Download size={15} />
@@ -240,9 +238,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
               value={bulkCategory}
               onChange={(e) => setBulkCategory(e.target.value)}
             >
-              {categories.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
+              <CategoryOptions />
             </select>
             <button
               className="button small"
@@ -749,9 +745,7 @@ function TransactionForm({
             <label>
               Category
               <select aria-label="Category" {...register("category")}>
-                {categories.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
+                <CategoryOptions />
               </select>
             </label>
             <label>

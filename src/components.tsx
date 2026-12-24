@@ -23,9 +23,13 @@ import {
   ShoppingBag,
   Zap,
   CircleHelp,
+  Banknote,
+  ArrowLeftRight,
+  Percent,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { money } from "../shared/money";
+import { nonSpendingCategories, spendingCategories } from "../shared/types";
 import type { Bootstrap } from "./api";
 export interface AppState {
   month: string;
@@ -216,6 +220,7 @@ export const sourceLabels: Record<string, string> = {
   embedding: "AI (similar merchants)",
   ai: "AI suggestion",
   review: "Needs your review",
+  type: "Transaction type",
 };
 /** Where spending stands against a limit: within it, exactly at it ($0 left), or over it. */
 export function budgetStatus(spent: number, max: number): BudgetStatus {
@@ -323,7 +328,28 @@ export const categoryIcon = (category: string): LucideIcon =>
     Coffee,
     Electricity: Zap,
     Amazon: ShoppingBag,
+    Income: Banknote,
+    Transfers: ArrowLeftRight,
+    "Fees & Interest": Percent,
   })[category] ?? CircleHelp;
+/**
+ * Every category as <option>s: spending first, then Income and Transfers in their own group,
+ * since they are never spending. For pickers that may file any row (filters, edits, rules).
+ */
+export function CategoryOptions() {
+  return (
+    <>
+      {spendingCategories.map((c) => (
+        <option key={c}>{c}</option>
+      ))}
+      <optgroup label="Money in & transfers">
+        {nonSpendingCategories.map((c) => (
+          <option key={c}>{c}</option>
+        ))}
+      </optgroup>
+    </>
+  );
+}
 export function CategoryIcon({ category }: { category: string }) {
   const Icon = categoryIcon(category);
   return (

@@ -42,7 +42,7 @@ import {
 } from "./components";
 import { useAnalytics, chartColors } from "./overview";
 import {
-  categories,
+  spendingCategories,
   type FinancialQuery,
   type Transaction,
 } from "../shared/types";
@@ -257,9 +257,15 @@ export function Budgets() {
               }
             >
               <option>Overall</option>
-              {categories.map((c) => (
+              {spendingCategories.map((c) => (
                 <option key={c}>{c}</option>
               ))}
+              {/* An older budget on a category that is no longer budgetable still shows its name. */}
+              {editing?.category &&
+                editing.category !== "Overall" &&
+                !(spendingCategories as readonly string[]).includes(
+                  editing.category,
+                ) && <option>{editing.category}</option>}
             </select>
             {editing?.id && (
               <small>To budget a different category, add a new budget.</small>
@@ -467,7 +473,7 @@ function Goals() {
             Category
             <select name="category">
               <option>Overall</option>
-              {categories.map((c) => (
+              {spendingCategories.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
@@ -540,7 +546,17 @@ export function Insights() {
       {result && (
         <Card
           title={`${money(result.totalCents)} · ${result.count} matching records`}
-          action={<Badge>{result.query.metric} spending</Badge>}
+          action={
+            // Income and Transfers answers are money received or moved, never spending.
+            <Badge>
+              {result.query.metric}{" "}
+              {result.query.category === "Income"
+                ? "received"
+                : result.query.category === "Transfers"
+                  ? "moved"
+                  : "spending"}
+            </Badge>
+          }
         >
           <p className="help-text">
             {result.query.from} through {result.query.to}
@@ -1067,6 +1083,10 @@ export function Reports() {
           transfers, income, rewards, reimbursements, duplicates, removed
           transactions, and excluded accounts. Refunds reduce spending. Pending
           transactions are separate by default.
+        </p>
+        <p>
+          Income and Transfers never count as spending, whatever their amount:
+          they stay out of totals, budgets, goals and forecasts.
         </p>
         <p>
           Forecasts combine weekday spending history with expected recurring
