@@ -5,6 +5,7 @@ import {
   duplicateCandidate,
   normalizeMerchant,
   total,
+  typeCategory,
 } from "../shared/ledger";
 import { analyze, detectRecurring } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
@@ -18,6 +19,8 @@ import {
 import { readFileSync } from "node:fs";
 import {
   transactionInput,
+  nonSpendingCategories,
+  spendingCategories,
   type Transaction,
   type Budget,
 } from "../shared/types";
@@ -223,6 +226,79 @@ describe("analytics grounded in observed transactions", () => {
     expect(a.pendingCents).toBe(10000);
     expect(a.discretionaryCents).toBe(90000);
   });
+  it("leaves income and transfers out of every spending figure", () => {
+    const spendingOnly = [
+      tx({ id: "g" }),
+      tx({
+        id: "n",
+        date: "2026-09-06",
+        merchant: "Netflix",
+        category: "Streaming",
+        amountCents: 2299,
+        personalCents: 2299,
+      }),
+    ];
+    const moneyMovement = [
+      tx({
+        id: "i",
+        type: "income",
+        category: "Income",
+        direction: "credit",
+        merchant: "Acme",
+        amountCents: 500000,
+        personalCents: 500000,
+      }),
+      tx({
+        id: "w",
+        type: "reward",
+        category: "Income",
+        direction: "credit",
+        merchant: "Cashback",
+        amountCents: 1500,
+        personalCents: 1500,
+      }),
+      tx({
+        id: "p",
+        type: "credit_card_payment",
+        category: "Transfers",
+        merchant: "Chase",
+        amountCents: 90000,
+        personalCents: 90000,
+      }),
+      tx({
+        id: "s",
+        type: "internal_transfer",
+        category: "Transfers",
+        merchant: "Savings",
+        amountCents: 50000,
+        personalCents: 50000,
+      }),
+    ];
+    // Monthly transfers and pay must not look like bills either.
+    const history = ["2026-06-01", "2026-07-01", "2026-08-01"].flatMap((date) =>
+      moneyMovement.map((t) => ({ ...t, id: t.id + date, date })),
+    );
+    const base = analyze(spendingOnly, [budget], "2026-09", "2026-09-23");
+    const a = analyze(
+      [...spendingOnly, ...moneyMovement, ...history],
+      [budget],
+      "2026-09",
+      "2026-09-23",
+    );
+    expect(a.personalCents).toBe(base.personalCents);
+    expect(a.grossCents).toBe(base.grossCents);
+    expect(a.remainingCents).toBe(base.remainingCents);
+    expect(a.noSpendDays).toBe(base.noSpendDays);
+    expect(a.categories.map((c) => c.category)).toEqual(
+      base.categories.map((c) => c.category),
+    );
+    expect(a.merchants.map((m) => m.merchant)).toEqual(
+      base.merchants.map((m) => m.merchant),
+    );
+    expect(a.recurring).toEqual([]);
+    expect(a.anomalies).toEqual([]);
+    expect(a.monthlyTrend).toEqual(base.monthlyTrend);
+  });
   it("treats leap years and short previous months fairly", () => {
     const a = analyze(
       [tx({ date: "2024-02-29" })],
@@ -387,6 +463,111 @@ describe("category path", () => {
       classificationSource: "review",
       review: true,
     });
+  });
+  it("gives income and transfers their own categories from the type, never a spending one", () => {
+    const credit = (description: string, extra: Record<string, unknown> = {}) =>
+      classify(row({ description, direction: "credit", ...extra }));
+    expect(credit("ACME CORP PAYROLL")).toMatchObject({
+      type: "income",
+      category: "Income",
+      classificationSource: "type",
+      review: false,
+    });
+    // A keyword in the description does not turn income into spending (Comcast keyword is Internet).
+    expect(credit("COMCAST PAYROLL DIRECT DEP")).toMatchObject({
+      type: "income",
+      category: "Income",
+    });
+    // Plaid income has no mapped bank category; the type decides.
+    expect(
+      credit("GUSTO", {
+        type: "income",
+        bankCategory: { label: "INCOME_WAGES", confidence: 0.95 },
+      }),
+    ).toMatchObject({ category: "Income", bankCategory: "INCOME_WAGES" });
+    expect(credit("CASHBACK REWARD")).toMatchObject({
+      type: "reward",
+      category: "Income",
+    });
+    expect(classify(row({ description: "CHASE CREDIT CARD PAYMENT" }))).toMatchObject(
+      { type: "credit_card_payment", category: "Transfers", review: false },
+    );
+    expect(
+      classify(row({ description: "INTERNAL TRANSFER TO SAVINGS" })),
+    ).toMatchObject({ type: "internal_transfer", category: "Transfers" });
+    expect(
+      classify(
+        row({
+          description: "SHELL TRANSFER",
+          type: "internal_transfer",
+          bankCategory: {
+            label: "TRANSFER_OUT_SAVINGS",
+            category: "Gas",
+            confidence: 0.95,
+          },
+        }),
+      ),
+    ).toMatchObject({ category: "Transfers" });
+    // Your choice and your rule still win.
+    expect(
+      credit("ACME CORP PAYROLL", { category: "Gifts" }),
+    ).toMatchObject({ category: "Gifts", classificationSource: "user" });
+    expect(
+      classify(row({ description: "ACME CORP PAYROLL", direction: "credit" }), [
+        {
+          id: "r",
+          userId: "u",
+          pattern: "acme corp payroll",
+          merchant: "Acme",
+          category: "Gifts",
+          active: true,
+          timesApplied: 0,
+        },
+      ]),
+    ).toMatchObject({ category: "Gifts", classificationSource: "rule" });
+  });
+  it("keeps refunds and reimbursements with their purchase category, out of Income", () => {
+    expect(
+      classify(row({ description: "AMAZON REFUND", direction: "credit" })),
+    ).toMatchObject({ type: "refund", category: "Amazon" });
+    expect(
+      classify(row({ description: "REFUND 8812", direction: "credit" })),
+    ).toMatchObject({
+      type: "refund",
+      category: "Other",
+      classificationSource: "type",
+      review: false,
+    });
+    expect(
+      classify(
+        row({ description: "STARBUCKS REIMBURSEMENT", direction: "credit" }),
+      ),
+    ).toMatchObject({ type: "reimbursement", category: "Coffee" });
+  });
+  it("never puts a spending transaction into Income or Transfers by itself", () => {
+    for (const description of [
+      "ACME PAYROLL",
+      "TRANSFERWISE FEE",
+      "CREDIT CARD PAYMENT",
+      "INCOME TAX PREP",
+      "UNKNOWN 876",
+    ]) {
+      const result = classify(row({ description, type: "expense" }));
+      expect(nonSpendingCategories).not.toContain(result.category);
+    }
+    expect(
+      classify(row({ description: "LATE FEE", direction: "credit" })),
+    ).toMatchObject({
+      type: "fee",
+      category: "Fees & Interest",
+      classificationSource: "type",
+    });
+    expect(typeCategory("income")).toBe("Income");
+    expect(typeCategory("credit_card_payment")).toBe("Transfers");
+    expect(typeCategory("expense")).toBe(undefined);
+    expect(spendingCategories).not.toContain("Income");
+    expect(spendingCategories).not.toContain("Transfers");
+    expect(spendingCategories).toContain("Other");
   });
   it("maps every code in Plaid's published taxonomy, or leaves it out on purpose", () => {
     const codes = readFileSync(

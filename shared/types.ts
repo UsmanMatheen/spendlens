@@ -44,9 +44,26 @@ export const categories = [
   "Fees & Interest",
   "Gifts",
   "Charity",
+  "Income",
+  "Transfers",
   "Other",
 ] as const;
 export const categorySchema = z.enum(categories);
+/**
+ * Categories that are never spending. The transaction type sets them (see `typeCategory` in
+ * ledger.ts) and decides how a row counts, so budgets, goals and spending pickers leave them out.
+ */
+export const nonSpendingCategories = ["Income", "Transfers"] as const;
+export const spendingCategories = categories.filter(
+  (c): c is Exclude<(typeof categories)[number], "Income" | "Transfers"> =>
+    !(nonSpendingCategories as readonly string[]).includes(c),
+);
+export const spendingCategorySchema = z.enum(
+  spendingCategories as [
+    (typeof spendingCategories)[number],
+    ...(typeof spendingCategories)[number][],
+  ],
+);
 export const sourceSchema = z.enum([
   "plaid",
   "csv",

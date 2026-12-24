@@ -349,14 +349,16 @@ export async function ingest(
   const rules = context
     ? context.rules
     : await db.select().from(s.rules).where(eq(s.rules.userId, userId));
-  const classification = classify(input, rules);
+  let classification = classify(input, rules);
+  // A credit on a card is a refund, not income. Classify again so the category follows the
+  // refund (its merchant) instead of Income.
   if (
     !input.type &&
     input.direction === "credit" &&
     account.type === "credit" &&
     classification.type === "income"
   )
-    classification.type = "refund";
+    classification = classify({ ...input, type: "refund" }, rules);
   let matched = !!existing,
     ambiguous = false;
   if (!existing) {

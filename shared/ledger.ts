@@ -65,6 +65,29 @@ const keywords: [RegExp, string][] = [
   [/insurance/i, "Insurance"],
   [/pharmacy|walgreens|cvs/i, "Pharmacy"],
 ];
+/**
+ * The category a transaction type sets by itself, or undefined when the merchant decides.
+ * Income and rewards are money you received; transfers and card payments move money between
+ * your own accounts; fees and interest are their own spending category. Refunds and
+ * reimbursements are left to the merchant so they sit with the purchase they relate to.
+ */
+export function typeCategory(
+  type: Transaction["type"],
+): "Income" | "Transfers" | "Fees & Interest" | undefined {
+  switch (type) {
+    case "income":
+    case "reward":
+      return "Income";
+    case "internal_transfer":
+    case "credit_card_payment":
+      return "Transfers";
+    case "fee":
+    case "interest":
+      return "Fees & Interest";
+    default:
+      return undefined;
+  }
+}
 export function classify(input: TransactionInput, rules: Rule[] = []) {
   const merchant = normalizeMerchant(input.merchant ?? input.description),
     d = input.description;
@@ -89,9 +112,12 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
     (r) => r.active && r.pattern === merchant.toLowerCase(),
   );
   // Category path, most trusted first (documented in AI_PIPELINE.md):
-  // 1 your choice, 2 your learned rule, 3 fees and interest, 4 a confident bank category
-  // (a keyword in the same family refines it), 5 the app's keywords, 6 a less certain bank
-  // category, 7 Other for non-spending types, 8 Other for review.
+  // 1 your choice, 2 your learned rule, 3 the type's own category (Income, Transfers,
+  // Fees & Interest), 4 a confident bank category (a keyword in the same family refines it),
+  // 5 the app's keywords, 6 a less certain bank category, 7 Other for a refund or
+  // reimbursement with no merchant match, 8 Other for review.
+  // Keywords and bank categories never produce Income or Transfers, so a spending row can only
+  // land there by your choice or rule.
   // Optional AI suggestions happen later, on request, and always need your confirmation.
   const bank = input.bankCategory?.category
       ? {
@@ -100,12 +126,12 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
         }
       : undefined,
     keyword = keywords.find(([p]) => p.test(merchant + " " + d))?.[1];
+  const byType = typeCategory(type);
   let category: string, source: string, certainty: number;
   if (input.category)
     [category, source, certainty] = [input.category, "user", 1];
   else if (rule) [category, source, certainty] = [rule.category, "rule", 1];
-  else if (type === "fee" || type === "interest")
-    [category, source, certainty] = ["Fees & Interest", "keyword", 0.96];
+  else if (byType) [category, source, certainty] = [byType, "type", 0.96];
   else if (bank && bank.confidence >= 0.9)
     [category, source, certainty] =
       keyword && sameFamily(keyword, bank.category)
@@ -115,7 +141,7 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
   else if (bank)
     [category, source, certainty] = [bank.category, "bank", bank.confidence];
   else if (!spendingTypes.has(type))
-    [category, source, certainty] = ["Other", "keyword", 0.96];
+    [category, source, certainty] = ["Other", "type", 0.96];
   else [category, source, certainty] = ["Other", "review", 0.4];
   const confidence = Math.min(input.confidence, certainty);
   return {

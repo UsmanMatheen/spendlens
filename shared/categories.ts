@@ -157,7 +157,8 @@ export const plaidDetailed: Record<string, Category> = {
 };
 /**
  * Plaid codes with no SpendLens spending category, on purpose. Income, transfers and card
- * payments are not spending: their transaction type decides how they count. The rest are too
+ * payments are not spending: `plaidType` sets their type, and the type sets their category
+ * (Income or Transfers, see `typeCategory` in ledger.ts) and how they count. The rest are too
  * broad to guess, so they go to review instead of a wrong category.
  */
 export const plaidUnmapped = new Set([

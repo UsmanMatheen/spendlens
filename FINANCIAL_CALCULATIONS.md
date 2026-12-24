@@ -6,6 +6,8 @@ The source of truth is integer cents. `cents()` parses decimal strings with at m
 
 Expense, fee, and interest types contribute positive amounts. Refunds contribute negative amounts in the period the refund posts. Income, rewards/cashback, reimbursements, internal transfers, and credit-card payments contribute zero. Removed records, merged duplicates, explicit exclusions, and excluded accounts contribute zero. The default includes posted entries only; the pending toggle is explicit.
 
+Spending is decided by the transaction **type**, never by its category. The categories **Income** (income, rewards and cashback) and **Transfers** (own-account transfers and credit-card payments) exist so these rows can be found and filtered; they always contribute zero, appear in no spending-by-category breakdown, merchant ranking, recurring bill, anomaly or forecast, and cannot be budgeted or used for goals (`spendingCategories` in `shared/types.ts` is the list for those pickers). Refunds and reimbursements keep their purchase's category instead of Income, so a refund reduces spending in the category it came from.
+
 **Gross spending** uses original statement amounts, net of refund amounts. **Personal spending** uses personal shares, net of the allocated personal refund credits. A split never changes the original amount. Purchase and refund entries both remain visible.
 
 Credit-card purchases are expenses; paying the credit-card balance is a movement between accounts, never a second expense. Merchant/type keywords and Plaid structured classification detect these before ordinary categories. Human overrides are supported. A credit on a credit-card account that is neither a payment nor a reward is considered a refund and can require review.
