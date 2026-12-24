@@ -2,6 +2,8 @@ import { TransactionList } from "./transaction-list";
 import { Fragment, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   Search,
   Plus,
@@ -17,7 +19,7 @@ import {
   Image as ImageIcon,
   Download,
 } from "lucide-react";
-import { useData, useAction, send, type TransactionPage } from "./api";
+import { api, useData, useAction, send, type TransactionPage } from "./api";
 import {
   useApp,
   Modal,
@@ -36,6 +38,7 @@ import {
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
+import { normalizeMerchant } from "../shared/ledger";
 const sourceLabels: Record<string, string> = {
   user: "Your choice",
   rule: "Your learned rule",
@@ -360,6 +363,7 @@ interface FormValues {
   splitMode: string;
   splitValue: string;
   learn: boolean;
+  applyToPast: boolean;
   excluded: boolean;
   recurring: boolean;
   refundPurchaseId: string;
@@ -431,59 +435,67 @@ function TransactionForm({
             : t?.split.mode === "amount"
               ? String(t.split.amountCents / 100)
               : "2",
-      learn: !!t,
+      // A rule is a deliberate choice, so it always starts off.
+      learn: false,
+      applyToPast: false,
       excluded: t?.excluded ?? false,
       recurring: t?.recurring ?? false,
       refundPurchaseId: "",
     },
   });
-  const action = useAction(
-    async (data: FormValues) => {
-      const amount = cents(data.amount);
-      if (amount < 0)
-        throw new Error(
-          "Enter a positive amount and choose the transaction type.",
-        );
-      const split = makeSplit(data.splitMode, data.splitValue);
-      personalShare(amount, split);
-      const common = {
-        merchant: data.merchant,
-        amountCents: amount,
-        date: data.date,
-        accountId: data.accountId,
-        category: data.category,
-        type: data.type,
-        notes: data.notes,
-        tags: data.tags
-          .split(",")
-          .map((x) => x.trim())
-          .filter(Boolean),
-        split,
-        learn: data.learn,
-        excluded: data.excluded,
-        recurring: data.recurring,
-        ...(data.refundPurchaseId
-          ? { refundPurchaseId: data.refundPurchaseId }
-          : {}),
-      };
-      if (t) return send("/transactions/" + t.id, common, "PATCH");
-      const result = await send<{ id: string }>("/transactions", {
-        ...common,
-        description: data.description || data.merchant,
-        direction: ["income", "refund", "reward", "reimbursement"].includes(
-          data.type,
-        )
-          ? "credit"
-          : "debit",
-      });
-      return send(
-        "/transactions/" + result.id,
-        { split, excluded: data.excluded, recurring: data.recurring },
+  const action = useAction(async (data: FormValues) => {
+    const amount = cents(data.amount);
+    if (amount < 0)
+      throw new Error(
+        "Enter a positive amount and choose the transaction type.",
+      );
+    const split = makeSplit(data.splitMode, data.splitValue);
+    personalShare(amount, split);
+    const common = {
+      merchant: data.merchant,
+      amountCents: amount,
+      date: data.date,
+      accountId: data.accountId,
+      category: data.category,
+      type: data.type,
+      notes: data.notes,
+      tags: data.tags
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+      split,
+      learn: data.learn,
+      // Only with a rule, and only when there are past rows to refile (the API rejects it alone).
+      ...(data.learn && data.applyToPast && pastCount > 0
+        ? { applyToPast: true }
+        : {}),
+      excluded: data.excluded,
+      recurring: data.recurring,
+      ...(data.refundPurchaseId
+        ? { refundPurchaseId: data.refundPurchaseId }
+        : {}),
+    };
+    if (t)
+      return send<{ appliedToPast?: number }>(
+        "/transactions/" + t.id,
+        common,
         "PATCH",
       );
-    },
-    t ? "Transaction updated" : "Expense added",
-  );
+    const result = await send<{ id: string }>("/transactions", {
+      ...common,
+      description: data.description || data.merchant,
+      direction: ["income", "refund", "reward", "reimbursement"].includes(
+        data.type,
+      )
+        ? "credit"
+        : "debit",
+    });
+    return send(
+      "/transactions/" + result.id,
+      { split, excluded: data.excluded, recurring: data.recurring },
+      "PATCH",
+    );
+  }, "");
   const merge = useAction(
     () => send("/transactions/" + t?.id + "/merge", { targetId: mergeId }),
     "Duplicate merged",
@@ -495,6 +507,29 @@ function TransactionForm({
       ),
     "Category suggestion ready for your review",
   );
+  const learn = watch("learn"),
+    ruleMerchant = watch("merchant").trim(),
+    ruleCategory = watch("category");
+  // How many past transactions a new rule would refile; asked again when merchant or category change.
+  const rulePreview = useQuery({
+    queryKey: ["rule-preview", ruleMerchant, ruleCategory],
+    queryFn: () =>
+      api<{ pattern: string; count: number }>(
+        `/rules/preview?${new URLSearchParams({ merchant: ruleMerchant, category: ruleCategory })}`,
+      ),
+    enabled: !!t && learn && !!ruleMerchant,
+  });
+  // The preview also counts the row being edited when a keyword or bank set its category. Saving
+  // makes that row the user's own choice, so it is not one of the "past" rows the rule refiles.
+  const selfCounted =
+    !!t &&
+    !!rulePreview.data &&
+    t.classificationSource !== "user" &&
+    normalizeMerchant(t.merchant).toLowerCase() === rulePreview.data.pattern &&
+    (t.category !== ruleCategory || t.classificationSource !== "rule");
+  const pastCount = learn
+    ? Math.max(0, (rulePreview.data?.count ?? 0) - (selfCounted ? 1 : 0))
+    : 0;
   const splitMode = watch("splitMode"),
     amount = watch("amount"),
     splitValue = watch("splitValue");
@@ -652,7 +687,21 @@ function TransactionForm({
             setError("");
             try {
               makeSplit(data.splitMode, data.splitValue);
-              action.mutate(data, { onSuccess: onClose });
+              action.mutate(data, {
+                onSuccess: (result) => {
+                  const past =
+                    (result as { appliedToPast?: number } | undefined)
+                      ?.appliedToPast ?? 0;
+                  toast.success(
+                    !t
+                      ? "Expense added"
+                      : past
+                        ? `Transaction updated. Updated ${past} past transaction${past === 1 ? "" : "s"}`
+                        : "Transaction updated",
+                  );
+                  onClose();
+                },
+              });
             } catch (e) {
               setError((e as Error).message);
             }
@@ -782,6 +831,13 @@ function TransactionForm({
               <input type="checkbox" {...register("learn")} />
               Always use this category for this merchant
             </label>
+            {pastCount > 0 && (
+              <label className="sub-option">
+                <input type="checkbox" {...register("applyToPast")} />
+                Also update {pastCount} past transaction
+                {pastCount === 1 ? "" : "s"} from {ruleMerchant}
+              </label>
+            )}
             <label>
               <input type="checkbox" {...register("recurring")} />
               This is a recurring bill or subscription

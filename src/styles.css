@@ -1450,6 +1450,11 @@ main {
   font-size: 11px;
   font-weight: 400;
 }
+/* A choice that only applies when the option above it is ticked. */
+.checkbox-stack .sub-option {
+  margin: -4px 0 0 24px;
+  color: var(--muted);
+}
 .detail-list {
   display: grid;
   grid-template-columns: 130px 1fr;

@@ -40,12 +40,18 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
     dialog.getByText(/SpendLens keywords · \d+% confidence/),
   ).toBeVisible();
 
-  // Correct it and remember the choice.
+  // Correct it and remember the choice. Making a rule is opt-in: the box starts unticked.
   await dialog.getByRole("tab", { name: "Details & share" }).click();
+  const remember = dialog.getByLabel(
+    "Always use this category for this merchant",
+  );
+  await expect(remember).not.toBeChecked();
   await dialog
     .getByLabel("Category", { exact: true })
     .selectOption("Restaurants");
-  await dialog.getByLabel("Always use this category for this merchant").check();
+  await remember.check();
+  // Only this Starbucks row exists, so there is nothing in the past to update.
+  await expect(dialog.getByText(/Also update \d+ past/)).toHaveCount(0);
   await dialog.getByRole("button", { name: /Save & confirm/ }).click();
   await expect(dialog).toBeHidden();
   await expect(
@@ -89,6 +95,80 @@ test("recategorize with remember-this, see the rule in Settings and on the next 
     page.getByText("Restaurants", { exact: true }).first(),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("a new rule can also update past transactions from the same merchant", async ({
+  page,
+}) => {
+  await signUpWithAccount(page);
+  const d = today();
+  await importCsv(
+    page,
+    "qa-past.csv",
+    `${d},STARBUCKS STORE 1001,5.50\n${d},STARBUCKS STORE 2002,4.25\n${d},STARBUCKS STORE 3003,6.10\n${d},WHOLE FOODS MKT 77,82.10\n`,
+  );
+  await mainNav(page, "Transactions");
+  const starbucks = page
+    .locator(".transaction-row")
+    .filter({ hasText: "Starbucks" });
+  await expect(starbucks.getByText("Coffee", { exact: true })).toHaveCount(3);
+
+  await page
+    .getByRole("button", { name: /^Starbucks/ })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Category", { exact: true }).selectOption("Snacks");
+  // The past-rows option appears only after ticking the rule, and starts unticked.
+  await expect(dialog.getByText(/Also update/)).toHaveCount(0);
+  await dialog.getByLabel("Always use this category for this merchant").check();
+  const past = dialog.getByLabel(
+    /Also update 2 past transactions from Starbucks/,
+  );
+  await expect(past).toBeVisible();
+  await expect(past).not.toBeChecked();
+  await past.check();
+  await dialog.getByRole("button", { name: /Save/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Updated 2 past transactions")).toBeVisible();
+  await expect(starbucks.getByText("Snacks", { exact: true })).toHaveCount(3);
+  // Other merchants are untouched.
+  await expect(
+    page
+      .locator(".transaction-row")
+      .filter({ hasText: "Whole Foods" })
+      .getByText("Groceries", { exact: true }),
+  ).toBeVisible();
+});
+
+test("a rule without the past option leaves earlier transactions alone", async ({
+  page,
+}) => {
+  await signUpWithAccount(page);
+  const d = today();
+  await importCsv(
+    page,
+    "qa-no-past.csv",
+    `${d},STARBUCKS STORE 1001,5.50\n${d},STARBUCKS STORE 2002,4.25\n`,
+  );
+  await mainNav(page, "Transactions");
+  const starbucks = page
+    .locator(".transaction-row")
+    .filter({ hasText: "Starbucks" });
+  await page
+    .getByRole("button", { name: /^Starbucks/ })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Category", { exact: true }).selectOption("Snacks");
+  await dialog.getByLabel("Always use this category for this merchant").check();
+  await expect(
+    dialog.getByLabel(/Also update 1 past transaction from Starbucks/),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: /Save/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(starbucks.getByText("Snacks", { exact: true })).toHaveCount(1);
+  await expect(starbucks.getByText("Coffee", { exact: true })).toHaveCount(1);
 });
 
 test("deleting a learned rule asks first and keeps existing categories", async ({
