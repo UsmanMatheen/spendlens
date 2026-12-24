@@ -206,6 +206,11 @@ export function Metric({
     </div>
   );
 }
+/** Chart axis money: whole dollars with a real minus sign before the $ ("−$130", not "$-130"). */
+export const axisMoney = (cents: number) =>
+  (cents < 0 ? "−" : "") +
+  "$" +
+  Math.abs(Number(cents) / 100).toLocaleString("en-US");
 export type BudgetStatus = {
   key: "within" | "at" | "over";
   label: string;

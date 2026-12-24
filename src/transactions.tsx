@@ -343,7 +343,8 @@ export function Transactions({ review = false }: { review?: boolean }) {
             />
             <div className="pagination">
               <span>
-                {query.data.count} transactions · Page {page}
+                {query.data.count} transaction
+                {query.data.count === 1 ? "" : "s"} · Page {page}
               </span>
               <div>
                 <button

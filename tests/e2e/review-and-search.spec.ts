@@ -22,7 +22,7 @@ test("an uncertain import lands in the review inbox and leaves it once confirmed
   await expect(
     page.getByRole("heading", { name: "Needs your attention." }),
   ).toBeVisible();
-  await expect(page.getByText(/^1 transactions/)).toBeVisible();
+  await expect(page.getByText(/^1 transaction ·/)).toBeVisible();
   // The row shows its status (one badge per layout; only the visible one counts).
   await expect(
     page.getByText("Needs review", { exact: true }).filter({ visible: true }),
@@ -108,7 +108,7 @@ test("list search, its empty state, and the header search palette", async ({
   await palette.getByLabel("Search transactions").press("Enter");
   await expect(palette).toBeHidden();
   await expect(page).toHaveURL(/\/transactions\?search=whole/);
-  await expect(page.getByText(/^1 transactions/)).toBeVisible();
+  await expect(page.getByText(/^1 transaction ·/)).toBeVisible();
   await expect(
     page.getByRole("button", { name: /^Whole Foods/ }),
   ).toBeVisible();

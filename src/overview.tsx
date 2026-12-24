@@ -34,6 +34,7 @@ import {
   CategoryIcon,
   Badge,
   useApp,
+  axisMoney,
 } from "./components";
 import { money } from "../shared/money";
 import type { Analytics } from "../shared/analytics";
@@ -98,7 +99,11 @@ export default function Overview() {
           label="MY ACTUAL SPEND"
           value={money(a.personalCents)}
           change={a.changeBps}
-          detail="vs. last month, same period"
+          detail={
+            a.changeBps === null
+              ? "Not enough history to compare"
+              : "vs. last month, same period"
+          }
         />
         <Metric
           label="BUDGET REMAINING"
@@ -158,7 +163,7 @@ export default function Overview() {
                 <strong>
                   {a.changeBps !== null
                     ? `${Math.abs(a.changeBps / 100).toFixed(1)}% ${a.changeBps <= 0 ? "less" : "more"} spent`
-                    : "Your spending timeline"}
+                    : "Not enough history to compare"}
                 </strong>
               </div>
               <div
@@ -211,9 +216,7 @@ export default function Overview() {
                       tickLine={false}
                       axisLine={false}
                       tick={{ fill: "var(--muted)", fontSize: 11 }}
-                      tickFormatter={(v) =>
-                        "$" + (Number(v) / 100).toLocaleString("en-US")
-                      }
+                      tickFormatter={(v) => axisMoney(Number(v))}
                     />
                     <Tooltip
                       formatter={(value) => money(Number(value))}

@@ -39,6 +39,7 @@ import {
   CategoryIcon,
   Confirm,
   budgetStatus,
+  axisMoney,
 } from "./components";
 import { useAnalytics, chartColors } from "./overview";
 import {
@@ -545,7 +546,7 @@ export function Insights() {
       </Card>
       {result && (
         <Card
-          title={`${money(result.totalCents)} · ${result.count} matching records`}
+          title={`${money(result.totalCents)} · ${result.count} matching record${result.count === 1 ? "" : "s"}`}
           action={
             // Income and Transfers answers are money received or moved, never spending.
             <Badge>
@@ -932,8 +933,11 @@ export function Reports() {
         />
         <Metric
           label="BUDGET OUTCOME"
-          value={money(d.remainingCents)}
-          detail={d.budgetState}
+          // Without a budget there is nothing to come out ahead or behind of: show what was spent.
+          value={
+            d.budgetCents ? money(d.remainingCents) : money(d.personalCents)
+          }
+          detail={d.budgetCents ? d.budgetState : "Spent · No budget set"}
         />
         <Metric
           label="NO-SPEND DAYS"
@@ -950,7 +954,7 @@ export function Reports() {
                 <strong>{money(c.amountCents)}</strong>
                 <small>
                   {c.changeBps === null
-                    ? "No previous spend"
+                    ? "Not enough history to compare"
                     : `${(c.changeBps / 100).toFixed(1)}% vs previous`}
                 </small>
               </div>
@@ -970,7 +974,7 @@ export function Reports() {
                   tickLine={false}
                 />
                 <YAxis
-                  tickFormatter={(v) => "$" + v / 100}
+                  tickFormatter={(v) => axisMoney(v)}
                   tick={{ fill: "var(--muted)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
@@ -1022,7 +1026,7 @@ export function Reports() {
                 tickFormatter={(v) => v.slice(5)}
               />
               <YAxis
-                tickFormatter={(v) => "$" + v / 100}
+                tickFormatter={(v) => axisMoney(v)}
                 tick={{ fill: "var(--muted)", fontSize: 11 }}
               />
               <Tooltip formatter={(v) => money(Number(v))} />
