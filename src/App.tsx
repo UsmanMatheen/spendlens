@@ -302,7 +302,8 @@ function Command({ open, onClose }: { open: boolean; onClose: () => void }) {
 }
 export default function App() {
   const { data: session, isPending } = authClient.useSession();
-  const bootstrap = useData<Bootstrap>("/bootstrap");
+  // Signed-out visitors see only the sign-in page, so nothing is asked of the API until then.
+  const bootstrap = useData<Bootstrap>("/bootstrap", !!session);
   const [month, setMonth] = useState(iso(new Date()).slice(0, 7)),
     [account, setAccount] = useState(""),
     [includePending, setIncludePending] = useState(false),
@@ -315,7 +316,7 @@ export default function App() {
     );
   const location = useLocation(),
     navigate = useNavigate(),
-    reviewCount = useReviewCount() ?? 0,
+    reviewCount = useReviewCount(!!session) ?? 0,
     showPeriod = !pagesWithoutPeriod.has(location.pathname);
   const seed = useAction(() => send("/demo"), "Your demo ledger is ready");
   const onboarding = useAction(
@@ -341,7 +342,7 @@ export default function App() {
   }, [session]);
   if (isPending) return <Loading />;
   if (!session) return <Auth />;
-  if (bootstrap.isLoading) return <Loading />;
+  if (bootstrap.isPending) return <Loading />;
   if (bootstrap.error)
     return (
       <ErrorState

@@ -47,16 +47,17 @@ export const send = <T = Record<string, unknown>>(
   data: unknown = {},
   method = "POST",
 ) => api<T>(path, { method, body: JSON.stringify(data) });
-export function useData<T>(path: string) {
-  return useQuery({ queryKey: [path], queryFn: () => api<T>(path) });
+/** `enabled: false` holds the request back, e.g. until someone is signed in. */
+export function useData<T>(path: string, enabled = true) {
+  return useQuery({ queryKey: [path], queryFn: () => api<T>(path), enabled });
 }
 /**
  * Transactions waiting for review across all months and accounts: the same set the
  * Review inbox lists, so every count in the app agrees with it.
  */
-export function useReviewCount() {
-  return useData<TransactionPage>("/transactions?review=true&size=1").data
-    ?.count;
+export function useReviewCount(enabled = true) {
+  return useData<TransactionPage>("/transactions?review=true&size=1", enabled)
+    .data?.count;
 }
 export function useAction<TInput = void, TOutput = unknown>(
   fn: (input: TInput) => Promise<TOutput>,
