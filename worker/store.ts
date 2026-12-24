@@ -1,7 +1,12 @@
 import { drizzle } from "drizzle-orm/d1";
-import { and, eq, gte, lte, inArray, asc } from "drizzle-orm";
+import { and, eq, ne, gte, lte, inArray, asc } from "drizzle-orm";
 import * as s from "./schema";
-import { classify, duplicateCandidate, spendingTypes } from "../shared/ledger";
+import {
+  classify,
+  duplicateCandidate,
+  normalizeMerchant,
+  spendingTypes,
+} from "../shared/ledger";
 import { personalShare, ratio, sum } from "../shared/money";
 import { redact } from "../shared/imports";
 import type { TransactionInput, Transaction, Split } from "../shared/types";
@@ -154,6 +159,86 @@ export function invalidateOp(db: DB, userId: string) {
     .update(s.snapshots)
     .set({ stale: true })
     .where(eq(s.snapshots.userId, userId));
+}
+/** The rule key for a merchant: the same normalized name `classify` compares rules against. */
+export const rulePattern = (merchant: string) =>
+  normalizeMerchant(merchant).toLowerCase();
+/**
+ * Past rows a merchant rule would change: the user's own, not removed, not chosen by the user
+ * (their choice always wins), with the rule's merchant, and not already filed by a rule under
+ * that category.
+ */
+export async function pastRuleMatches(
+  db: DB,
+  userId: string,
+  pattern: string,
+  category: string,
+) {
+  const rows = await db
+    .select({
+      id: s.transactions.id,
+      merchant: s.transactions.merchant,
+      category: s.transactions.category,
+      source: s.transactions.classificationSource,
+    })
+    .from(s.transactions)
+    .where(
+      and(
+        eq(s.transactions.userId, userId),
+        eq(s.transactions.removed, false),
+        ne(s.transactions.classificationSource, "user"),
+      ),
+    );
+  return rows
+    .filter(
+      (t) =>
+        rulePattern(t.merchant) === pattern &&
+        (t.category !== category || t.source !== "rule"),
+    )
+    .map((t) => t.id);
+}
+/** Files past rows under a merchant rule's category, in chunks that respect D1's bound-parameter limit. */
+export async function applyRuleToPast(
+  db: DB,
+  userId: string,
+  pattern: string,
+  category: string,
+) {
+  const ids = await pastRuleMatches(db, userId, pattern, category),
+    updatedAt = now(),
+    ops: Operation[] = [];
+  for (let i = 0; i < ids.length; i += 80)
+    ops.push(
+      db
+        .update(s.transactions)
+        .set({
+          category,
+          classificationSource: "rule",
+          confidence: 1,
+          review: false,
+          reviewReason: null,
+          updatedAt,
+        })
+        .where(
+          and(
+            eq(s.transactions.userId, userId),
+            eq(s.transactions.removed, false),
+            ne(s.transactions.classificationSource, "user"),
+            inArray(s.transactions.id, ids.slice(i, i + 80)),
+          ),
+        ),
+    );
+  if (!ops.length) return 0;
+  ops.push(
+    auditOp(db, userId, "rule.applied", pattern, {
+      category,
+      count: ids.length,
+    }),
+    invalidateOp(db, userId),
+  );
+  for (let i = 0; i < ops.length; i += 100)
+    await batch(db, ops.slice(i, i + 100));
+  return ids.length;
 }
 export async function ownAccount(db: DB, userId: string, id: string) {
   const row = await db

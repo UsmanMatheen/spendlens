@@ -204,6 +204,84 @@ describe("real SQLite ledger integration", () => {
     );
     expect((await ownTransaction(db, "u", first.id)).personalCents).toBe(1883);
   });
+  it("previews and applies a merchant rule to past rows without touching user choices or other users", async () => {
+    const db = database(env.DB),
+      meat = (sourceId: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description: "FRESH MEAT FACTORY 4411", sourceId, ...extra }),
+        );
+    const edited = await meat("m1"),
+      past = await meat("m2", { date: "2026-08-02" }),
+      chosen = await meat("m3", { date: "2026-08-09" }),
+      removed = await meat("m4", { date: "2026-07-01" }),
+      other = await ingest(
+        db,
+        "u",
+        input({ description: "Corner Bakery", sourceId: "o1" }),
+      ),
+      foreign = await ingest(
+        db,
+        "v",
+        input({
+          accountId: "b",
+          description: "FRESH MEAT FACTORY 4411",
+          sourceId: "f1",
+        }),
+      );
+    await req("/transactions/" + chosen.id, "PATCH", { category: "Gifts" });
+    await removePlaidRows(db, "u", ["m4"]);
+    const preview = async () =>
+      (await (
+        await req(
+          "/rules/preview?merchant=" +
+            encodeURIComponent("Fresh Meat Factory") +
+            "&category=" +
+            encodeURIComponent("Groceries"),
+        )
+      ).json()) as { count: number; pattern: string };
+    // The row being edited, the past row; not the user's own choice, the removed row or other merchants.
+    expect(await preview()).toEqual({
+      pattern: "fresh meat factory",
+      count: 2,
+    });
+    expect(
+      (
+        await req("/transactions/" + edited.id, "PATCH", {
+          applyToPast: true,
+        })
+      ).status,
+    ).toBe(400);
+    const response = await req("/transactions/" + edited.id, "PATCH", {
+      category: "Groceries",
+      learn: true,
+      applyToPast: true,
+    });
+    expect(response.status).toBe(200);
+    expect(
+      ((await response.json()) as { appliedToPast: number }).appliedToPast,
+    ).toBe(1);
+    const row = (id: string, uid = "u") => ownTransaction(db, uid, id);
+    expect(await row(past.id)).toMatchObject({
+      category: "Groceries",
+      classificationSource: "rule",
+      confidence: 1,
+      review: false,
+    });
+    expect((await row(edited.id)).classificationSource).toBe("user");
+    expect((await row(chosen.id)).category).toBe("Gifts");
+    expect((await row(removed.id)).category).not.toBe("Groceries");
+    expect((await row(other.id)).category).not.toBe("Groceries");
+    expect((await row(foreign.id, "v")).category).not.toBe("Groceries");
+    expect((await preview()).count).toBe(0);
+    const audit = await db
+      .select()
+      .from(s.audit)
+      .where(eq(s.audit.action, "rule.applied"));
+    expect(audit).toHaveLength(1);
+    expect(audit[0].userId).toBe("u");
+  });
   it("links proportional refunds and rejects excess refund totals", async () => {
     const db = database(env.DB);
     const purchase = await ingest(db, "u", input({ amountCents: 10000 }));

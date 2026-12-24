@@ -21,6 +21,9 @@ import {
   linkRefund,
   refreshRefundShares,
   sourcesFor,
+  rulePattern,
+  pastRuleMatches,
+  applyRuleToPast,
 } from "./store";
 import {
   transactionInput,
@@ -34,7 +37,6 @@ import {
   categories,
 } from "../shared/types";
 import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
-import { normalizeMerchant } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -386,6 +388,8 @@ const editSchema = z
     recurring: z.boolean().optional(),
     split: splitSchema.optional(),
     learn: z.boolean().optional(),
+    /** With `learn`: also file the merchant's past rows under the rule (never rows the user chose). */
+    applyToPast: z.boolean().optional(),
     review: z.boolean().optional(),
     refundPurchaseId: z.string().optional(),
   })
@@ -399,7 +403,11 @@ async function editTransaction(
   const db = database(env.DB),
     old = await ownTransaction(db, uid, id);
   if (value.accountId) await ownAccount(db, uid, value.accountId);
-  const { learn, refundPurchaseId, split, ...fields } = value,
+  if (value.applyToPast && !value.learn)
+    throw new HTTPException(400, {
+      message: "Applying to past transactions needs a merchant rule (learn)",
+    });
+  const { learn, applyToPast, refundPurchaseId, split, ...fields } = value,
     amount = value.amountCents ?? old.amountCents;
   const updated = {
     ...fields,
@@ -510,27 +518,26 @@ async function editTransaction(
     invalidateOp(db, uid),
   ];
   await batch(db, ops);
+  let appliedToPast: number | undefined;
   if (learn) {
     const merchant = value.merchant ?? old.merchant,
-      category = value.category ?? old.category;
+      category = value.category ?? old.category,
+      pattern = rulePattern(merchant);
     await db
       .insert(s.rules)
-      .values({
-        id: newId(),
-        userId: uid,
-        pattern: normalizeMerchant(merchant).toLowerCase(),
-        merchant,
-        category,
-      })
+      .values({ id: newId(), userId: uid, pattern, merchant, category })
       .onConflictDoUpdate({
         target: [s.rules.userId, s.rules.pattern],
         set: { merchant, category, active: true },
       });
+    if (applyToPast)
+      appliedToPast = await applyRuleToPast(db, uid, pattern, category);
   }
   if (refundPurchaseId) await linkRefund(db, uid, id, refundPurchaseId);
   else if (ownLink) await refreshRefundShares(db, uid, ownLink.purchaseId);
   await refreshRefundShares(db, uid, id);
-  return ownTransaction(db, uid, id);
+  const result = await ownTransaction(db, uid, id);
+  return appliedToPast === undefined ? result : { ...result, appliedToPast };
 }
 app.patch("/api/transactions/:id", async (c) =>
   c.json(
@@ -880,6 +887,30 @@ app.get("/api/rules", async (c) =>
       .where(eq(s.rules.userId, c.get("userId"))),
   ),
 );
+// How many past rows a "remember this" rule would refile, so the client can offer it before saving.
+app.get("/api/rules/preview", async (c) => {
+  const { merchant, category } = z
+      .object({
+        merchant: z.string().trim().min(1).max(200),
+        category: categorySchema,
+      })
+      .parse({
+        merchant: c.req.query("merchant"),
+        category: c.req.query("category"),
+      }),
+    pattern = rulePattern(merchant);
+  return c.json({
+    pattern,
+    count: (
+      await pastRuleMatches(
+        database(c.env.DB),
+        c.get("userId"),
+        pattern,
+        category,
+      )
+    ).length,
+  });
+});
 app.patch("/api/rules/:id", async (c) => {
   const value = z
     .object({
