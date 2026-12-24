@@ -409,15 +409,31 @@ async function editTransaction(
     });
   const { learn, applyToPast, refundPurchaseId, split, ...fields } = value,
     amount = value.amountCents ?? old.amountCents;
+  // Only a real change to what the row is (category, merchant or type) is the user's own
+  // choice. Note, tag, split or amount edits keep the classification, so rules and re-sync
+  // can still refine it. The edit form sends every field, so compare with the stored row.
+  const reclassified =
+    (value.category !== undefined && value.category !== old.category) ||
+    (value.merchant !== undefined && value.merchant !== old.merchant) ||
+    (value.type !== undefined && value.type !== old.type);
   const updated = {
     ...fields,
     ...(split ? { split } : {}),
     personalCents: personalShare(amount, split ?? old.split),
     updatedAt: now(),
-    classificationSource: "user",
-    confidence: 1,
-    review: value.review ?? false,
-    reviewReason: null,
+    ...(reclassified
+      ? {
+          classificationSource: "user",
+          confidence: 1,
+          review: value.review ?? false,
+          reviewReason: null,
+        }
+      : value.review !== undefined
+        ? {
+            review: value.review,
+            reviewReason: value.review ? old.reviewReason : null,
+          }
+        : {}),
   };
   const linked = await db
     .select({ link: s.refundLinks, refund: s.transactions })

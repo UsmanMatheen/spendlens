@@ -174,6 +174,56 @@ describe("real SQLite ledger integration", () => {
     expect(row.removed).toBe(false);
     expect(row.review).toBe(true);
   });
+  it("pins the category as the user's only when category, merchant or type changes", async () => {
+    const db = database(env.DB),
+      row = await ingest(db, "u", input({ description: "Mystery Vendor" }));
+    const before = await ownTransaction(db, "u", row.id);
+    expect(before).toMatchObject({
+      classificationSource: "review",
+      review: true,
+    });
+    // The edit form sends every field; unchanged values are not a new choice.
+    await req("/transactions/" + row.id, "PATCH", {
+      notes: "Team lunch",
+      tags: ["work"],
+      split: { mode: "equal", count: 2 },
+      category: before.category,
+      merchant: before.merchant,
+      type: before.type,
+    });
+    expect(await ownTransaction(db, "u", row.id)).toMatchObject({
+      notes: "Team lunch",
+      personalCents: 3766,
+      classificationSource: "review",
+      confidence: before.confidence,
+      review: true,
+    });
+    await req("/transactions/" + row.id, "PATCH", { review: false });
+    expect(await ownTransaction(db, "u", row.id)).toMatchObject({
+      classificationSource: "review",
+      review: false,
+    });
+    for (const change of [
+      { category: "Restaurants" },
+      { merchant: "Mystery Cafe" },
+      { type: "fee" },
+    ]) {
+      const other = await ingest(
+        db,
+        "u",
+        input({
+          description: "Mystery Vendor",
+          sourceId: JSON.stringify(change),
+        }),
+      );
+      await req("/transactions/" + other.id, "PATCH", change);
+      expect(await ownTransaction(db, "u", other.id)).toMatchObject({
+        classificationSource: "user",
+        confidence: 1,
+        review: false,
+      });
+    }
+  });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);
     const first = await ingest(
