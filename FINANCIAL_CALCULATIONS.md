@@ -10,7 +10,7 @@ Spending is decided by the transaction **type**, never by its category. The cate
 
 **Gross spending** uses original statement amounts, net of refund amounts. **Personal spending** uses personal shares, net of the allocated personal refund credits. A split never changes the original amount. Purchase and refund entries both remain visible.
 
-Credit-card purchases are expenses; paying the credit-card balance is a movement between accounts, never a second expense. Merchant/type keywords and Plaid structured classification detect these before ordinary categories. Human overrides are supported. A credit on a credit-card account that is neither a payment nor a reward is considered a refund and can require review.
+Credit-card purchases are expenses; paying the credit-card balance is a movement between accounts, never a second expense. Merchant/type keywords and Plaid structured classification detect these before ordinary categories. Card payments are recognized in the wording banks and issuers use ("CREDIT CRD AUTOPAY", "AUTOPAY PAYMENT - THANK YOU", "PAYMENT TO CHASE CARD", "DISCOVER E-PAYMENT"); an autopay or e-pay alone is not a card payment unless it names a card or a card issuer, because utility, phone and insurance bills use the same words, and loans, mortgages and insurance never are (`isCardPayment` in `shared/ledger.ts`). Human overrides are supported. A credit on a credit-card account that is neither a payment nor a reward is considered a refund and can require review.
 
 ## Category and type
 

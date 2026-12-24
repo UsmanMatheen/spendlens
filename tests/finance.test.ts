@@ -686,6 +686,42 @@ describe("category path", () => {
       ),
     ).toEqual({ type: "fee", category: "Fees & Interest" });
   });
+  it("recognizes card payments in common bank wording, but not bill autopays", () => {
+    const typeOf = (description: string) =>
+      classify(row({ description, direction: "credit" })).type;
+    for (const d of [
+      "CHASE CREDIT CRD AUTOPAY",
+      "CHASE CREDIT CRD AUTOPAY 241201 PPD ID: 4760039224",
+      "CREDIT CARD PAYMENT",
+      "AUTOPAY PAYMENT - THANK YOU",
+      "AUTOMATIC PAYMENT - THANK YOU",
+      "ONLINE PAYMENT THANK YOU",
+      "PAYMENT THANK YOU-MOBILE",
+      "PAYMENT TO CHASE CARD ENDING IN 1234",
+      "CITI CARD ONLINE PAYMENT",
+      "DISCOVER E-PAYMENT 2931",
+      "AMEX EPAYMENT ACH PMT",
+      "CAPITAL ONE CRCARDPMT",
+      "CAPITAL ONE ONLINE PMT",
+      "BARCLAYCARD US AUTOPAY",
+    ])
+      expect(typeOf(d), d).toBe("credit_card_payment");
+    const debitType = (description: string) =>
+      classify(row({ description })).type;
+    for (const d of [
+      "COMED AUTOPAY",
+      "COMED AUTOPAY PAYMENT",
+      "XFINITY AUTOPAY",
+      "VERIZON WIRELESS EPAY",
+      "STATE FARM INSURANCE AUTOPAY",
+      "CHASE MORTGAGE AUTOPAY",
+      "CHASE AUTO LOAN EPAY",
+      "PAYMENT TO COMED",
+      "CARDINAL HEALTH",
+      "AMEX TRAVEL BOOKING",
+    ])
+      expect(debitType(d), d).toBe("expense");
+  });
   it("keeps refunds and reimbursements with their purchase category, out of Income", () => {
     expect(
       classify(row({ description: "AMAZON REFUND", direction: "credit" })),

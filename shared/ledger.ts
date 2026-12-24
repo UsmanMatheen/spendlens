@@ -194,15 +194,35 @@ export function reconcileEdit(
     };
   return { type, category };
 }
+// Paying a card balance, in the wording banks and card issuers use on statements. An autopay
+// or e-pay alone is not enough (utilities, phone and insurance bills use the same words), so
+// it must name a card or a card issuer. Loans, mortgages and insurance are never card payments.
+const cardIssuers =
+  /\b(chase|citi|citibank|amex|american express|discover|capital one|barclay(card|s)?|synchrony|apple card)\b/i;
+const payWords =
+  /\b(autopay|auto pay|e-?pay(ment)?|online (payment|pmt)|crcardpmt|card ?pmt)\b/i;
+const cardPayment: RegExp[] = [
+  /credit.?card.*pay/i,
+  /\bcard payment\b/i,
+  /payment.*thank/i,
+  /^\s*(autopay|automatic) payment\b/i,
+  /\b(card|crd|cc)\b.{0,20}\b(autopay|auto pay|e-?pay(ment)?|online (payment|pmt)|payment)\b/i,
+  /\bpayment to\b.{0,30}\b(card|crd)\b/i,
+  /crcardpmt/i,
+];
+export function isCardPayment(description: string): boolean {
+  if (/mortgage|\bloan\b|\blease\b|insurance/i.test(description)) return false;
+  return (
+    cardPayment.some((p) => p.test(description)) ||
+    (cardIssuers.test(description) && payWords.test(description))
+  );
+}
 export function classify(input: TransactionInput, rules: Rule[] = []) {
   const merchant = normalizeMerchant(input.merchant ?? input.description),
     d = input.description;
   let type = input.type;
   if (!type) {
-    if (
-      /credit.?card.*pay|card payment|payment.*thank|autopay.*payment/i.test(d)
-    )
-      type = "credit_card_payment";
+    if (isCardPayment(d)) type = "credit_card_payment";
     else if (/\btransfer\b|\bxfer\b/i.test(d)) type = "internal_transfer";
     else if (/cashback|cash back|reward/i.test(d)) type = "reward";
     else if (/reimburs/i.test(d)) type = "reimbursement";
