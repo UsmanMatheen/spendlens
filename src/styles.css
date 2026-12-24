@@ -17,16 +17,19 @@
   --surface-soft: #f7f8f5;
   --sidebar: #fcfdf9;
   --text: #29352f;
-  --muted: #7b837e;
+  /* At least 4.5:1 on --surface, --bg, --surface-soft and --green-light. */
+  --muted: #646c67;
   --line: #e8ebe4;
   --green: #315d4e;
   --green-dark: #224638;
   --green-light: #ecf3e8;
-  --amber: #98672b;
+  --amber: #8f6027;
   --amber-bg: #fbf3e5;
   --red: #b74b4b;
   --shadow: 0 3px 18px #24332903;
   --chart: #315d4e;
+  /* Focus ring: at least 3:1 against every surface in both themes. */
+  --focus: var(--green);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -125,7 +128,6 @@ input:focus,
 select:focus,
 textarea:focus {
   border-color: var(--green);
-  box-shadow: 0 0 0 3px #72997622;
 }
 input[type="checkbox"] {
   width: 16px;
@@ -159,11 +161,33 @@ form {
 textarea {
   resize: vertical;
 }
-button:focus-visible,
-a:focus-visible,
-summary:focus-visible {
-  outline: 3px solid #98b78b;
-  outline-offset: 3px;
+:is(button, a, summary, input, select, textarea, [tabindex]):focus-visible,
+:is(input, select, textarea):focus,
+input:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+main:focus {
+  outline: none;
+}
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 1000;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--green);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+[data-theme="dark"] .skip-link {
+  background: #446e52;
 }
 ::selection {
   background: #dce8cf;
@@ -225,6 +249,12 @@ small {
 }
 .button.full {
   width: 100%;
+}
+.button.secondary.danger-text {
+  color: var(--red);
+}
+.button.secondary.danger-text:hover {
+  border-color: var(--red);
 }
 .button.danger {
   background: #a04444;
@@ -571,6 +601,8 @@ main {
   justify-content: space-between;
   gap: 15px;
   margin-bottom: 33px;
+  /* Same height with or without the pickers, so headings don't jump between pages. */
+  min-height: 34px;
 }
 .period-greeting {
   font-size: 11px;
@@ -614,6 +646,12 @@ main {
   padding: 0 10px;
   min-width: 117px;
   text-align: center;
+}
+/* The native month input is invisible, so the ring goes on its visible label. */
+.month-picker:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 .month-picker input {
   position: absolute;
@@ -1040,8 +1078,11 @@ main {
   border-radius: inherit;
   transition: width 0.35s;
 }
+.progress > div.at {
+  background: var(--amber);
+}
 .progress > div.over {
-  background: #b87e5d;
+  background: var(--red);
 }
 .budget-facts {
   display: flex;
@@ -1168,10 +1209,29 @@ main {
 .transaction-status .badge {
   font-size: 8px;
 }
+/* Status on the merchant line, for layouts that hide the status column. */
+.inline-status {
+  display: none;
+  margin-top: 5px;
+}
+.inline-status .badge {
+  font-size: 10px;
+  padding: 2px 7px;
+}
+.compact .inline-status {
+  display: flex;
+}
 .source-label {
   font-size: 9px;
   color: var(--muted);
-  text-transform: capitalize;
+}
+/* Money in reads as a gain; transfers stay neutral so they never look like spending. */
+.transaction-amount .amount-in {
+  color: var(--green);
+}
+.transaction-amount .amount-transfer {
+  color: var(--muted);
+  font-weight: 500;
 }
 .compact .transaction-row {
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -1222,6 +1282,15 @@ main {
   width: 100%;
   font-size: 11px;
 }
+/* The input is borderless inside the field, so the ring goes on the field. */
+.search-field input:focus {
+  outline: none;
+}
+.search-field:focus-within {
+  border-color: var(--green);
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .date-filters {
   display: flex;
   align-items: center;
@@ -1230,6 +1299,25 @@ main {
   color: var(--muted);
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
+}
+.search-scope {
+  margin-left: auto;
+  color: var(--green);
+  font-weight: 600;
+}
+.command-hint {
+  margin-top: -8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.command-hint kbd {
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: var(--surface-soft);
+  color: var(--text);
 }
 .date-filters label {
   flex-direction: row;
@@ -1293,6 +1381,38 @@ main {
   border-bottom-color: var(--green);
   font-weight: 600;
 }
+/* Stacked tab panels: the tallest panel sets the height, inactive panels are hidden. */
+.tab-panels {
+  display: grid;
+}
+.tab-panels > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.tab-panels > .inactive {
+  visibility: hidden;
+}
+.advanced {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.advanced summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  width: fit-content;
+}
+.advanced[open] summary {
+  margin-bottom: 16px;
+}
+.advanced .detail-list {
+  margin-bottom: 18px;
+}
+.advanced label {
+  margin-bottom: 12px;
+}
 .tabs.large {
   padding: 0;
   margin-bottom: 24px;
@@ -1325,6 +1445,21 @@ main {
   color: var(--muted);
   margin-top: 11px;
 }
+/* A short prompt under a field that still needs the person's answer. */
+.field-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--amber);
+}
+/* Says what an edit will do to a row's type before it is saved. */
+.type-change-note,
+.bulk-note {
+  margin: 0;
+  font-size: 11px;
+}
+.bulk-note {
+  margin: -6px 0 12px;
+}
 .checkbox-stack {
   display: flex;
   flex-direction: column;
@@ -1336,6 +1471,11 @@ main {
   align-items: center;
   font-size: 11px;
   font-weight: 400;
+}
+/* A choice that only applies when the option above it is ticked. */
+.checkbox-stack .sub-option {
+  margin: -4px 0 0 24px;
+  color: var(--muted);
 }
 .detail-list {
   display: grid;
@@ -1525,6 +1665,10 @@ main {
   gap: 16px;
   margin-bottom: 22px;
 }
+.import-options select,
+.import-options input {
+  width: 100%;
+}
 .dropzone {
   display: flex;
   flex-direction: column;
@@ -1609,7 +1753,7 @@ main {
 }
 .import-guidance > div > span {
   font-family: "Manrope Variable", sans-serif;
-  color: #9dac92;
+  color: var(--muted);
   font-size: 22px;
 }
 .import-guidance h3 {
@@ -1688,10 +1832,55 @@ main {
   gap: 8px;
   margin: 20px 0;
 }
-.preview-rows > div {
-  display: grid;
-  grid-template-columns: 125px minmax(100px, 1fr) 90px 80px;
-  gap: 6px;
+.preview-rows table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 6px 0;
+  margin: 0 -6px;
+}
+.preview-rows th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 0 0 8px;
+}
+.preview-rows td {
+  padding: 0 0 8px;
+}
+.preview-rows td input,
+.preview-rows td select {
+  width: 100%;
+}
+.preview-rows th:nth-child(1) {
+  width: 130px;
+}
+.preview-rows th:nth-child(3) {
+  width: 150px;
+}
+.preview-rows th:nth-child(4) {
+  width: 90px;
+}
+.preview-rows th:nth-child(5) {
+  width: 80px;
+}
+.preview-rows td {
+  vertical-align: top;
+}
+.category-source {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.category-source.review {
+  color: var(--amber);
+  font-weight: 600;
 }
 .preview-rows input,
 .preview-rows select {
@@ -1884,7 +2073,7 @@ main {
 }
 .merchant-list .rank {
   font-size: 16px;
-  color: #a7b49d;
+  color: var(--muted);
   font-weight: 400;
   font-family: "Manrope Variable", sans-serif;
   width: 24px;
@@ -2437,7 +2626,7 @@ main {
   margin-top: 55px;
 }
 .auth-story .eyebrow {
-  color: #6b826a;
+  color: #566b55;
   letter-spacing: 2px;
   font-size: 10px;
 }
@@ -2450,17 +2639,17 @@ main {
   margin: 21px 0;
 }
 .auth-story h1 em {
-  color: #7f966f;
+  color: #6b826a;
   font-weight: 400;
 }
 .auth-story > div > p {
   font-size: 13px;
   max-width: 320px;
-  color: #748570;
+  color: #566b55;
   line-height: 1.9;
 }
 .auth-story > small {
-  color: #899980;
+  color: #566b55;
   font-size: 10px;
   margin-top: 20px;
 }
@@ -2492,7 +2681,7 @@ main {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  color: #68815d;
+  color: #4c6342;
   transform: rotate(12deg);
 }
 .orbit-label {
@@ -2502,7 +2691,7 @@ main {
   background: #eaf0e4;
   padding: 0 10px;
   font-size: 9px;
-  color: #8d9d83;
+  color: #566b55;
   letter-spacing: 0.7px;
 }
 .orbit-pill {
@@ -2763,6 +2952,10 @@ main {
   .period-greeting {
     display: none;
   }
+  /* With the greeting hidden, a bar without pickers would be empty space. */
+  .period-bar.no-period-controls {
+    display: none;
+  }
   .period-controls {
     margin-left: auto;
   }
@@ -2781,6 +2974,9 @@ main {
   }
   .transaction-status {
     display: none;
+  }
+  .inline-status {
+    display: flex;
   }
   .search-trigger span {
     display: none;
@@ -3088,7 +3284,7 @@ main {
     display: none;
   }
   .import-options {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .import-options label:first-child {
     grid-column: 1/-1;
@@ -3439,8 +3635,37 @@ main {
     font-size: 11px;
     padding: 9px 8px;
   }
-  .preview-rows > div {
+  /* Phones: each row becomes a small two-column card; headers move into the labels. */
+  .preview-rows thead {
+    display: none;
+  }
+  .preview-rows table,
+  .preview-rows tbody {
+    display: block;
+    margin: 0;
+  }
+  .preview-rows tr {
+    display: grid;
     grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 10px;
+  }
+  .preview-rows td {
+    padding: 0;
+  }
+  /* The column header, shown above each field since the table head is hidden here. */
+  .preview-rows td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .preview-rows td:nth-child(3) {
+    grid-column: span 2;
   }
   .reconciliation-metrics {
     gap: 7px;

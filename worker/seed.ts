@@ -93,9 +93,9 @@ export async function seedDemo(env: Env, userId: string) {
       [19, "AMAZON MKTPLACE", 6987, "Amazon", 1],
       [21, "AMAZON REFUND", 1999, "Amazon", 1],
       [22, "PURCHASE INTEREST", 1234, "Fees & Interest", 0],
-      [23, "CHASE CREDIT CARD PAYMENT", 90000, "Other", 2],
-      [24, "CASHBACK REWARD", 1522, "Other", 1],
-      [25, "INTERNAL TRANSFER TO SAVINGS", 50000, "Other", 2],
+      [23, "CHASE CREDIT CARD PAYMENT", 90000, "Transfers", 2],
+      [24, "CASHBACK REWARD", 1522, "Income", 1],
+      [25, "INTERNAL TRANSFER TO SAVINGS", 50000, "Transfers", 2],
     );
     for (const [day, description, amountCents, category, a] of events) {
       if (day > last) continue;

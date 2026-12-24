@@ -22,7 +22,7 @@ import {
   SlidersHorizontal,
   Landmark,
 } from "lucide-react";
-import { useData, type TransactionPage } from "./api";
+import { useData, useReviewCount, type TransactionPage } from "./api";
 import {
   Card,
   Metric,
@@ -34,6 +34,7 @@ import {
   CategoryIcon,
   Badge,
   useApp,
+  axisMoney,
 } from "./components";
 import { money } from "../shared/money";
 import type { Analytics } from "../shared/analytics";
@@ -59,7 +60,9 @@ export default function Overview() {
   const { month, account, includePending, setIncludePending, bootstrap } =
       useApp(),
     query = useAnalytics(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    // All months, like the Review inbox, not just the selected month.
+    reviewCount = useReviewCount() ?? 0;
   const recent = useData<TransactionPage>(
     `/transactions?from=${month}-01&to=${month}-31&size=5${account ? "&account=" + account : ""}`.replace(
       `${month}-31`,
@@ -96,7 +99,11 @@ export default function Overview() {
           label="MY ACTUAL SPEND"
           value={money(a.personalCents)}
           change={a.changeBps}
-          detail="vs. last month, same period"
+          detail={
+            a.changeBps === null
+              ? "Not enough history to compare"
+              : "vs. last month, same period"
+          }
         />
         <Metric
           label="BUDGET REMAINING"
@@ -156,7 +163,7 @@ export default function Overview() {
                 <strong>
                   {a.changeBps !== null
                     ? `${Math.abs(a.changeBps / 100).toFixed(1)}% ${a.changeBps <= 0 ? "less" : "more"} spent`
-                    : "Your spending timeline"}
+                    : "Not enough history to compare"}
                 </strong>
               </div>
               <div
@@ -167,7 +174,8 @@ export default function Overview() {
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
                     data={a.cumulative}
-                    margin={{ top: 15, right: 12, left: -14, bottom: 0 }}
+                    // Room on the right so the last day label ("Dec 31") is not cut off.
+                    margin={{ top: 15, right: 24, left: -14, bottom: 0 }}
                   >
                     <defs>
                       <linearGradient
@@ -208,7 +216,7 @@ export default function Overview() {
                       tickLine={false}
                       axisLine={false}
                       tick={{ fill: "var(--muted)", fontSize: 11 }}
-                      tickFormatter={(v) => "$" + Number(v) / 100}
+                      tickFormatter={(v) => axisMoney(Number(v))}
                     />
                     <Tooltip
                       formatter={(value) => money(Number(value))}
@@ -444,14 +452,16 @@ export default function Overview() {
             <Landmark size={17} />
             <p>
               Your picture is only as complete as your data.{" "}
-              {a.reviewCount
-                ? `${a.reviewCount} transaction${a.reviewCount === 1 ? "" : "s"} need review. `
+              {reviewCount
+                ? reviewCount === 1
+                  ? "1 transaction needs review. "
+                  : `${reviewCount} transactions need review. `
                 : ""}
               Account connections and statement imports may not include every
               transaction.
             </p>
-            <Link to={a.reviewCount ? "/review" : "/accounts"}>
-              {a.reviewCount ? "Review now" : "View accounts"}{" "}
+            <Link to={reviewCount ? "/review" : "/accounts"}>
+              {reviewCount ? "Review now" : "View accounts"}{" "}
               <ArrowRight size={14} />
             </Link>
           </div>

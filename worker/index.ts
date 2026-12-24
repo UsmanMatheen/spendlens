@@ -21,6 +21,9 @@ import {
   linkRefund,
   refreshRefundShares,
   sourcesFor,
+  rulePattern,
+  pastRuleMatches,
+  applyRuleToPast,
 } from "./store";
 import {
   transactionInput,
@@ -32,9 +35,11 @@ import {
   dateSchema,
   sourceSchema,
   categories,
+  spendingCategories,
+  spendingCategorySchema,
 } from "../shared/types";
 import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
-import { normalizeMerchant } from "../shared/ledger";
+import { reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -256,6 +261,7 @@ app.get("/api/bootstrap", async (c) => {
     aiEnabled: c.env.AI_ENABLED === "true" && !!c.env.AI,
     demoEnabled: c.env.DEMO_ENABLED === "true",
     categories,
+    spendingCategories,
   });
 });
 app.get("/api/analytics", async (c) => {
@@ -386,6 +392,8 @@ const editSchema = z
     recurring: z.boolean().optional(),
     split: splitSchema.optional(),
     learn: z.boolean().optional(),
+    /** With `learn`: also file the merchant's past rows under the rule (never rows the user chose). */
+    applyToPast: z.boolean().optional(),
     review: z.boolean().optional(),
     refundPurchaseId: z.string().optional(),
   })
@@ -399,17 +407,48 @@ async function editTransaction(
   const db = database(env.DB),
     old = await ownTransaction(db, uid, id);
   if (value.accountId) await ownAccount(db, uid, value.accountId);
-  const { learn, refundPurchaseId, split, ...fields } = value,
+  if (value.applyToPast && !value.learn)
+    throw new HTTPException(400, {
+      message: "Applying to past transactions needs a merchant rule (learn)",
+    });
+  const { learn, applyToPast, refundPurchaseId, split, ...fields } = value,
     amount = value.amountCents ?? old.amountCents;
+  // Category and type stay coherent: choosing one moves the other (rules in reconcileEdit).
+  const coherent = reconcileEdit(old, {
+    type: value.type,
+    category: value.category,
+  });
+  if ("error" in coherent)
+    throw new HTTPException(400, { message: coherent.error });
+  if (coherent.type !== old.type || value.type !== undefined)
+    fields.type = coherent.type;
+  if (coherent.category !== old.category || value.category !== undefined)
+    fields.category = coherent.category as typeof fields.category;
+  // Only a real change to what the row is (category, merchant or type) is the user's own
+  // choice. Note, tag, split or amount edits keep the classification, so rules and re-sync
+  // can still refine it. The edit form sends every field, so compare with the stored row.
+  const reclassified =
+    coherent.category !== old.category ||
+    coherent.type !== old.type ||
+    (value.merchant !== undefined && value.merchant !== old.merchant);
   const updated = {
     ...fields,
     ...(split ? { split } : {}),
     personalCents: personalShare(amount, split ?? old.split),
     updatedAt: now(),
-    classificationSource: "user",
-    confidence: 1,
-    review: value.review ?? false,
-    reviewReason: null,
+    ...(reclassified
+      ? {
+          classificationSource: "user",
+          confidence: 1,
+          review: value.review ?? false,
+          reviewReason: null,
+        }
+      : value.review !== undefined
+        ? {
+            review: value.review,
+            reviewReason: value.review ? old.reviewReason : null,
+          }
+        : {}),
   };
   const linked = await db
     .select({ link: s.refundLinks, refund: s.transactions })
@@ -423,7 +462,7 @@ async function editTransaction(
     (sum(
       linked.filter((r) => !r.refund.removed).map((r) => r.refund.amountCents),
     ) > amount ||
-      !["expense", "fee", "interest"].includes(value.type ?? old.type))
+      !["expense", "fee", "interest"].includes(coherent.type))
   )
     throw new HTTPException(400, {
       message:
@@ -438,7 +477,7 @@ async function editTransaction(
   if (purchaseId) {
     const purchase = await ownTransaction(db, uid, purchaseId);
     if (
-      (value.type ?? old.type) !== "refund" ||
+      coherent.type !== "refund" ||
       !["expense", "fee", "interest"].includes(purchase.type) ||
       purchaseId === id
     )
@@ -510,27 +549,26 @@ async function editTransaction(
     invalidateOp(db, uid),
   ];
   await batch(db, ops);
+  let appliedToPast: number | undefined;
   if (learn) {
     const merchant = value.merchant ?? old.merchant,
-      category = value.category ?? old.category;
+      category = coherent.category,
+      pattern = rulePattern(merchant);
     await db
       .insert(s.rules)
-      .values({
-        id: newId(),
-        userId: uid,
-        pattern: normalizeMerchant(merchant).toLowerCase(),
-        merchant,
-        category,
-      })
+      .values({ id: newId(), userId: uid, pattern, merchant, category })
       .onConflictDoUpdate({
         target: [s.rules.userId, s.rules.pattern],
         set: { merchant, category, active: true },
       });
+    if (applyToPast)
+      appliedToPast = await applyRuleToPast(db, uid, pattern, category);
   }
   if (refundPurchaseId) await linkRefund(db, uid, id, refundPurchaseId);
   else if (ownLink) await refreshRefundShares(db, uid, ownLink.purchaseId);
   await refreshRefundShares(db, uid, id);
-  return ownTransaction(db, uid, id);
+  const result = await ownTransaction(db, uid, id);
+  return appliedToPast === undefined ? result : { ...result, appliedToPast };
 }
 app.patch("/api/transactions/:id", async (c) =>
   c.json(
@@ -546,8 +584,15 @@ app.post("/api/transactions/bulk", async (c) => {
   const data = z
     .object({ ids: z.array(z.string()).min(1).max(100), changes: editSchema })
     .parse(await c.req.json());
-  for (const id of data.ids)
-    await ownTransaction(database(c.env.DB), c.get("userId"), id);
+  // Check every row first, so a change that does not fit one row edits none of them.
+  for (const id of data.ids) {
+    const row = await ownTransaction(database(c.env.DB), c.get("userId"), id),
+      coherent = reconcileEdit(row, data.changes);
+    if ("error" in coherent)
+      throw new HTTPException(400, {
+        message: `${row.merchant}: ${coherent.error}`,
+      });
+  }
   for (const id of data.ids)
     await editTransaction(c.env, c.get("userId"), id, data.changes);
   return c.json({ updated: data.ids.length });
@@ -841,7 +886,7 @@ app.post("/api/budgets", async (c) => {
   const value = z
       .object({
         month: monthSchema,
-        category: z.union([z.literal("Overall"), categorySchema]),
+        category: z.union([z.literal("Overall"), spendingCategorySchema]),
         amountCents: centsSchema,
         fixed: z.boolean().default(false),
       })
@@ -862,14 +907,21 @@ app.post("/api/budgets", async (c) => {
   return c.json({ saved: true });
 });
 app.delete("/api/budgets/:id", async (c) => {
-  await database(c.env.DB)
-    .delete(s.budgets)
-    .where(
-      and(
-        eq(s.budgets.userId, c.get("userId")),
-        eq(s.budgets.id, c.req.param("id")),
-      ),
-    );
+  const db = database(c.env.DB),
+    uid = c.get("userId"),
+    own = and(eq(s.budgets.userId, uid), eq(s.budgets.id, c.req.param("id"))),
+    budget = await db.select().from(s.budgets).where(own).get();
+  // Deleting a budget that is gone (or not yours) changes nothing, so it leaves no audit entry.
+  if (budget)
+    await batch(db, [
+      db.delete(s.budgets).where(own),
+      auditOp(db, uid, "budget.deleted", budget.id, {
+        month: budget.month,
+        category: budget.category,
+        amountCents: budget.amountCents,
+      }),
+      invalidateOp(db, uid),
+    ]);
   return c.json({ deleted: true });
 });
 app.get("/api/rules", async (c) =>
@@ -880,6 +932,30 @@ app.get("/api/rules", async (c) =>
       .where(eq(s.rules.userId, c.get("userId"))),
   ),
 );
+// How many past rows a "remember this" rule would refile, so the client can offer it before saving.
+app.get("/api/rules/preview", async (c) => {
+  const { merchant, category } = z
+      .object({
+        merchant: z.string().trim().min(1).max(200),
+        category: categorySchema,
+      })
+      .parse({
+        merchant: c.req.query("merchant"),
+        category: c.req.query("category"),
+      }),
+    pattern = rulePattern(merchant);
+  return c.json({
+    pattern,
+    count: (
+      await pastRuleMatches(
+        database(c.env.DB),
+        c.get("userId"),
+        pattern,
+        category,
+      )
+    ).length,
+  });
+});
 app.patch("/api/rules/:id", async (c) => {
   const value = z
     .object({
@@ -1064,7 +1140,7 @@ app.post("/api/goals", async (c) => {
   const data = z
       .object({
         name: z.string().min(1).max(100),
-        category: z.union([categorySchema, z.literal("Overall")]),
+        category: z.union([spendingCategorySchema, z.literal("Overall")]),
         targetCents: centsSchema,
         month: monthSchema,
       })

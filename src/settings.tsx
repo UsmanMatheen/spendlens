@@ -7,9 +7,17 @@ import {
   Settings2,
   Activity,
 } from "lucide-react";
-import { useApp, PageTitle, Card, Badge, Confirm, Empty } from "./components";
+import {
+  useApp,
+  PageTitle,
+  Card,
+  Badge,
+  Confirm,
+  Empty,
+  CategoryOptions,
+} from "./components";
 import { useAction, useData, send } from "./api";
-import { categories, type Rule } from "../shared/types";
+import type { Rule } from "../shared/types";
 interface Diagnostics {
   environment: string;
   aiEnabled: boolean;
@@ -129,9 +137,7 @@ export default function SettingsPage() {
                     update.mutate({ id: r.id, category: e.target.value })
                   }
                 >
-                  {categories.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
+                  <CategoryOptions />
                 </select>
                 <label className="checkbox-label">
                   <input

@@ -1,7 +1,9 @@
-import { TransactionList } from "./transaction-list";
-import { useState } from "react";
+import { TransactionList, flow, isIncomeReversal } from "./transaction-list";
+import { Fragment, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   Search,
   Plus,
@@ -11,10 +13,16 @@ import {
   SlidersHorizontal,
   Check,
   Link2,
+  Landmark,
+  PencilLine,
+  FileText,
+  Image as ImageIcon,
   Download,
 } from "lucide-react";
-import { useData, useAction, send, type TransactionPage } from "./api";
+import { api, useData, useAction, send, type TransactionPage } from "./api";
 import {
+  sourceLabels,
+  CategoryOptions,
   useApp,
   Modal,
   Card,
@@ -24,13 +32,110 @@ import {
   ErrorState,
 } from "./components";
 import {
-  categories,
   type Transaction,
   type Split,
+  type Source,
   typeSchema,
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
+import {
+  normalizeMerchant,
+  reconcileEdit,
+  ruleFits,
+  typeCategory,
+} from "../shared/ledger";
+// Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
+const plaidPrimaries = [
+  "GOVERNMENT_AND_NON_PROFIT",
+  "GENERAL_MERCHANDISE",
+  "RENT_AND_UTILITIES",
+  "LOAN_DISBURSEMENTS",
+  "HOME_IMPROVEMENT",
+  "GENERAL_SERVICES",
+  "TRANSPORTATION",
+  "FOOD_AND_DRINK",
+  "ENTERTAINMENT",
+  "PERSONAL_CARE",
+  "LOAN_PAYMENTS",
+  "TRANSFER_OUT",
+  "TRANSFER_IN",
+  "BANK_FEES",
+  "MEDICAL",
+  "INCOME",
+  "TRAVEL",
+  "OTHER",
+];
+const sentence = (code: string) => {
+  const words = code.toLowerCase().replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+/** Plaid codes like FOOD_AND_DRINK_FAST_FOOD become "Food and drink · Fast food"; CSV labels stay as-is. */
+function readableBankCategory(label: string): string {
+  if (!/^[A-Z0-9]+(_[A-Z0-9]+)*$/.test(label)) return label;
+  const primary = plaidPrimaries.find(
+    (p) => label === p || label.startsWith(p + "_"),
+  );
+  if (!primary) return sentence(label);
+  const detail = label.slice(primary.length + 1);
+  return detail && detail !== primary
+    ? sentence(primary) + " · " + sentence(detail)
+    : sentence(primary);
+}
+const documentSources = new Set(["csv", "pdf", "screenshot", "receipt"]);
+/** Plain-language description of where a ledger row came from. */
+function describeSource(s: Source): {
+  icon: typeof Link2;
+  title: string;
+  detail: string;
+} {
+  const page = s.page ? " · page " + s.page : "";
+  switch (s.sourceType) {
+    case "manual":
+      return {
+        icon: PencilLine,
+        title: "Added manually",
+        detail: "Entered in SpendLens",
+      };
+    case "plaid":
+      return {
+        icon: Landmark,
+        title: "Synced from your bank",
+        detail: "Through your Plaid connection",
+      };
+    case "csv":
+      return {
+        icon: FileText,
+        title: s.filename ?? "CSV statement",
+        detail: "Imported from a CSV statement",
+      };
+    case "pdf":
+      return {
+        icon: FileText,
+        title: s.filename ?? "PDF statement",
+        detail: "Imported from a PDF statement" + page,
+      };
+    case "screenshot":
+      return {
+        icon: ImageIcon,
+        title: s.filename ?? "Screenshot",
+        detail: "Read from a statement screenshot" + page,
+      };
+    case "receipt":
+      return {
+        icon: ImageIcon,
+        title: s.filename ?? "Receipt",
+        detail: "Read from a receipt photo",
+      };
+    default:
+      return {
+        icon: Link2,
+        title: s.filename ?? s.sourceType,
+        detail: s.sourceType + page,
+      };
+  }
+}
+const tabOrder = ["details", "source"] as const;
 export function Transactions({ review = false }: { review?: boolean }) {
   const { month, account, openAdd } = useApp(),
     [params, setParams] = useSearchParams(),
@@ -39,11 +144,31 @@ export function Transactions({ review = false }: { review?: boolean }) {
     [bulkCategory, setBulkCategory] = useState("Groceries");
   const search = params.get("search") ?? "",
     category = params.get("category") ?? "",
-    from = params.get("from") ?? month + "-01",
-    to = params.get("to") ?? month + "-" + monthDays(month);
+    // A search looks through every date unless the person set a date range themselves.
+    allDates = !!search && !params.has("from") && !params.has("to"),
+    from = params.get("from") ?? (allDates ? "" : month + "-01"),
+    to = params.get("to") ?? (allDates ? "" : month + "-" + monthDays(month));
   const query = useData<TransactionPage>(
-    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : { from, to }), ...(params.get("account") || account ? { account: params.get("account") || account } : {}) })}`,
+    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : allDates ? {} : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
   );
+  // What applying the bulk category would do to each selected row on this page (same rule as the
+  // server), so type changes are announced and an impossible change is stopped before saving.
+  const bulkPlan = (() => {
+    const changes: { merchant: string; from: string; to: string }[] = [];
+    for (const row of query.data?.rows ?? []) {
+      if (!selected.has(row.id)) continue;
+      const result = reconcileEdit(row, { category: bulkCategory });
+      if ("error" in result)
+        return { error: `${row.merchant}: ${result.error}`, changes };
+      if (result.type !== row.type)
+        changes.push({
+          merchant: row.merchant,
+          from: row.type,
+          to: result.type,
+        });
+    }
+    return { error: "", changes };
+  })();
   const bulk = useAction(
     (changes: unknown) =>
       send("/transactions/bulk", { ids: [...selected], changes }),
@@ -93,9 +218,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
             onChange={(e) => setFilter("category", e.target.value)}
           >
             <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
+            <CategoryOptions />
           </select>
           <a href="/api/export?format=csv" className="button secondary small">
             <Download size={15} />
@@ -123,56 +246,82 @@ export function Transactions({ review = false }: { review?: boolean }) {
                 onChange={(e) => setFilter("to", e.target.value)}
               />
             </label>
+            {allDates && (
+              <span className="search-scope" role="status">
+                Searching all dates
+              </span>
+            )}
           </div>
         )}
         {selected.size > 0 && (
-          <div className="bulk-bar">
-            <strong>{selected.size} selected</strong>
-            <select
-              aria-label="Bulk category"
-              value={bulkCategory}
-              onChange={(e) => setBulkCategory(e.target.value)}
-            >
-              {categories.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-            <button
-              className="button small"
-              disabled={bulk.isPending}
-              onClick={() =>
-                bulk.mutate(
-                  { category: bulkCategory, learn: true },
-                  { onSuccess: () => setSelected(new Set()) },
-                )
-              }
-            >
-              <Check size={14} />
-              Apply
-            </button>
-            <button
-              className="text-button"
-              onClick={() =>
-                bulk.mutate(
-                  { type: "internal_transfer" },
-                  { onSuccess: () => setSelected(new Set()) },
-                )
-              }
-            >
-              Mark transfer
-            </button>
-            <button
-              className="text-button"
-              onClick={() =>
-                bulk.mutate(
-                  { excluded: true },
-                  { onSuccess: () => setSelected(new Set()) },
-                )
-              }
-            >
-              Exclude
-            </button>
-          </div>
+          <>
+            <div className="bulk-bar">
+              <strong>{selected.size} selected</strong>
+              <select
+                aria-label="Bulk category"
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+              >
+                <CategoryOptions />
+              </select>
+              <button
+                className="button small"
+                disabled={bulk.isPending || !!bulkPlan.error}
+                onClick={() =>
+                  bulk.mutate(
+                    { category: bulkCategory, learn: true, review: false },
+                    { onSuccess: () => setSelected(new Set()) },
+                  )
+                }
+              >
+                <Check size={14} />
+                Apply
+              </button>
+              <button
+                className="text-button"
+                onClick={() =>
+                  bulk.mutate(
+                    { type: "internal_transfer" },
+                    { onSuccess: () => setSelected(new Set()) },
+                  )
+                }
+              >
+                Mark transfer
+              </button>
+              <button
+                className="text-button"
+                onClick={() =>
+                  bulk.mutate(
+                    { excluded: true },
+                    { onSuccess: () => setSelected(new Set()) },
+                  )
+                }
+              >
+                Exclude
+              </button>
+            </div>
+            {bulkPlan.error ? (
+              <p role="alert" className="inline-error bulk-note">
+                {bulkPlan.error}
+              </p>
+            ) : (
+              bulkPlan.changes.length > 0 && (
+                <p className="notice amber bulk-note" role="status">
+                  {bulkPlan.changes.length === 1
+                    ? "This will change 1 transaction's type: "
+                    : `This will change ${bulkPlan.changes.length} transactions' types: `}
+                  {bulkPlan.changes
+                    .slice(0, 3)
+                    .map(
+                      (c) =>
+                        `${c.merchant} from ${typeName(c.from)} to ${typeName(c.to)}`,
+                    )
+                    .join("; ")}
+                  {bulkPlan.changes.length > 3 ? "; …" : ""}.
+                </p>
+              )
+            )}
+          </>
         )}
         {query.isLoading ? (
           <Loading />
@@ -194,7 +343,8 @@ export function Transactions({ review = false }: { review?: boolean }) {
             />
             <div className="pagination">
               <span>
-                {query.data.count} transactions · Page {page}
+                {query.data.count} transaction
+                {query.data.count === 1 ? "" : "s"} · Page {page}
               </span>
               <div>
                 <button
@@ -226,7 +376,9 @@ export function Transactions({ review = false }: { review?: boolean }) {
           >
             {review
               ? "New uncertain transactions will appear here."
-              : "Try another filter or add your first expense."}
+              : allDates
+                ? `No transactions match “${search}” on any date.`
+                : "Try another filter or add your first expense."}
           </Empty>
         )}
       </Card>
@@ -246,6 +398,7 @@ interface FormValues {
   splitMode: string;
   splitValue: string;
   learn: boolean;
+  applyToPast: boolean;
   excluded: boolean;
   recurring: boolean;
   refundPurchaseId: string;
@@ -260,15 +413,17 @@ export function TransactionEditor({
   const query = useData<Transaction>(
     id ? "/transactions/" + id : "/transactions?size=1",
   );
+  // The add form reports its type, so the title says what is being added.
+  const [newType, setNewType] = useState<Transaction["type"]>("expense");
   return (
     <Modal
       open
       onClose={onClose}
-      title={id ? "A closer look" : "Add an expense"}
+      title={id ? "A closer look" : addWording(newType).title}
       description={
         id
           ? "Every detail, down to your share."
-          : "Cash, a missing charge, or a little something along the way."
+          : addDescriptions[flow(newType)]
       }
       wide
     >
@@ -281,23 +436,99 @@ export function TransactionEditor({
           key={id ?? "new"}
           transaction={id ? query.data : undefined}
           onClose={onClose}
+          onTypeChange={setNewType}
         />
       )}
     </Modal>
   );
 }
+/** Refunds and reimbursements belong to the purchase category they pay back. */
+const moneyBack = (type: string) =>
+  type === "refund" || type === "reimbursement";
+const typeName = (type: string) => {
+  const words = type.replaceAll("_", " ");
+  return words[0].toUpperCase() + words.slice(1);
+};
+/** How a row of this type will count, in words, for the note shown when an edit changes type. */
+function typeEffect(
+  type: string,
+  category: string,
+  cents: number,
+  direction: "debit" | "credit",
+) {
+  const amount = money(cents);
+  if (isIncomeReversal({ type, direction }))
+    return `${amount} will reduce your income`;
+  if (type === "refund" || type === "reimbursement")
+    return `it will lower ${category} spending by ${amount}`;
+  if (type === "income" || type === "reward")
+    return `${amount} will count as money received, not spending`;
+  if (flow(type) === "transfer")
+    return "it will count as neither spending nor income";
+  return `it will count as ${amount} of ${category} spending`;
+}
+/** What to call a row being added, by its type: the dialog title, button and toast follow it. */
+function addWording(type: string) {
+  switch (flow(type)) {
+    case "in":
+      return type === "refund"
+        ? {
+            title: "Add a refund",
+            button: "Add refund",
+            done: "Refund added",
+          }
+        : type === "reimbursement"
+          ? {
+              title: "Add a reimbursement",
+              button: "Add reimbursement",
+              done: "Reimbursement added",
+            }
+          : {
+              title: "Add income",
+              button: "Add income",
+              done: "Income added",
+            };
+    case "transfer":
+      return {
+        title: "Add a transfer",
+        button: "Add transfer",
+        done: "Transfer added",
+      };
+    default:
+      return {
+        title: "Add an expense",
+        button: "Add expense",
+        done: "Expense added",
+      };
+  }
+}
+const addDescriptions = {
+  in: "Money you received that isn’t in a statement yet.",
+  transfer:
+    "Money moving between your own accounts. It never counts as spending.",
+  out: "Cash, a missing charge, or a little something along the way.",
+};
 function TransactionForm({
   transaction: t,
   onClose,
+  onTypeChange,
 }: {
   transaction?: Transaction;
   onClose: () => void;
+  onTypeChange?: (type: Transaction["type"]) => void;
 }) {
   const { bootstrap } = useApp(),
     [tab, setTab] = useState("details"),
     [mergeId, setMergeId] = useState(""),
     [error, setError] = useState("");
-  const { register, handleSubmit, watch, setValue } = useForm<FormValues>({
+  const {
+    register,
+    handleSubmit,
+    watch,
+    setValue,
+    getValues,
+    formState: { dirtyFields },
+  } = useForm<FormValues>({
     defaultValues: {
       merchant: t?.merchant ?? "",
       description: t?.description ?? "",
@@ -317,59 +548,74 @@ function TransactionForm({
             : t?.split.mode === "amount"
               ? String(t.split.amountCents / 100)
               : "2",
-      learn: !!t,
+      // A rule is a deliberate choice, so it always starts off.
+      learn: false,
+      applyToPast: false,
       excluded: t?.excluded ?? false,
       recurring: t?.recurring ?? false,
       refundPurchaseId: "",
     },
   });
-  const action = useAction(
-    async (data: FormValues) => {
-      const amount = cents(data.amount);
-      if (amount < 0)
-        throw new Error(
-          "Enter a positive amount and choose the transaction type.",
-        );
-      const split = makeSplit(data.splitMode, data.splitValue);
-      personalShare(amount, split);
-      const common = {
-        merchant: data.merchant,
-        amountCents: amount,
-        date: data.date,
-        accountId: data.accountId,
-        category: data.category,
-        type: data.type,
-        notes: data.notes,
-        tags: data.tags
-          .split(",")
-          .map((x) => x.trim())
-          .filter(Boolean),
-        split,
-        learn: data.learn,
-        excluded: data.excluded,
-        recurring: data.recurring,
-        ...(data.refundPurchaseId
-          ? { refundPurchaseId: data.refundPurchaseId }
-          : {}),
-      };
-      if (t) return send("/transactions/" + t.id, common, "PATCH");
-      const result = await send<{ id: string }>("/transactions", {
-        ...common,
-        description: data.description || data.merchant,
-        direction: ["income", "refund", "reward", "reimbursement"].includes(
-          data.type,
-        )
-          ? "credit"
-          : "debit",
-      });
-      return send(
-        "/transactions/" + result.id,
-        { split, excluded: data.excluded, recurring: data.recurring },
+  const previousType = useRef<Transaction["type"]>(t?.type ?? "expense");
+  // Which of type and category the person chose themselves; the other one may follow it.
+  const userSet = useRef({ type: false, category: false });
+  const action = useAction(async (data: FormValues) => {
+    const amount = cents(data.amount);
+    if (amount < 0)
+      throw new Error(
+        "Enter a positive amount and choose the transaction type.",
+      );
+    const split = makeSplit(data.splitMode, data.splitValue);
+    personalShare(amount, split);
+    const common = {
+      merchant: data.merchant,
+      amountCents: amount,
+      date: data.date,
+      accountId: data.accountId,
+      // On an edit, a category the user left alone is not sent, so the row keeps where it came
+      // from (a rule, the bank, the transaction type) instead of becoming the user's choice.
+      ...(!t || dirtyFields.category ? { category: data.category } : {}),
+      type: data.type,
+      notes: data.notes,
+      tags: data.tags
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+      split,
+      learn: data.learn,
+      // Only with a rule, and only when there are past rows to refile (the API rejects it alone).
+      ...(data.learn && data.applyToPast && pastCount > 0
+        ? { applyToPast: true }
+        : {}),
+      excluded: data.excluded,
+      recurring: data.recurring,
+      // "Save & confirm" on a row in review is the confirmation, even when nothing else changed.
+      ...(t?.review ? { review: false } : {}),
+      ...(data.refundPurchaseId
+        ? { refundPurchaseId: data.refundPurchaseId }
+        : {}),
+    };
+    if (t)
+      return send<{ appliedToPast?: number }>(
+        "/transactions/" + t.id,
+        common,
         "PATCH",
       );
-    },
-    t ? "Transaction updated" : "Expense added",
-  );
+    const result = await send<{ id: string }>("/transactions", {
+      ...common,
+      description: data.description || data.merchant,
+      direction: ["income", "refund", "reward", "reimbursement"].includes(
+        data.type,
+      )
+        ? "credit"
+        : "debit",
+    });
+    return send(
+      "/transactions/" + result.id,
+      { split, excluded: data.excluded, recurring: data.recurring },
+      "PATCH",
+    );
+  }, "");
   const merge = useAction(
     () => send("/transactions/" + t?.id + "/merge", { targetId: mergeId }),
     "Duplicate merged",
@@ -381,6 +627,38 @@ function TransactionForm({
       ),
     "Category suggestion ready for your review",
   );
+  const learn = watch("learn"),
+    ruleMerchant = watch("merchant").trim(),
+    ruleCategory = watch("category");
+  // How many past transactions a new rule would refile; asked again when merchant or category change.
+  const rulePreview = useQuery({
+    queryKey: ["rule-preview", ruleMerchant, ruleCategory],
+    queryFn: () =>
+      api<{ pattern: string; count: number }>(
+        `/rules/preview?${new URLSearchParams({ merchant: ruleMerchant, category: ruleCategory })}`,
+      ),
+    enabled: !!t && learn && !!ruleMerchant,
+  });
+  // The preview also counts the row being edited when a keyword or bank set its category. Saving
+  // makes that row the user's own choice, so it is not one of the "past" rows the rule refiles.
+  const selfCounted =
+    !!t &&
+    !!rulePreview.data &&
+    t.classificationSource !== "user" &&
+    normalizeMerchant(t.merchant).toLowerCase() === rulePreview.data.pattern &&
+    (t.category !== ruleCategory || t.classificationSource !== "rule");
+  const pastCount = learn
+    ? Math.max(0, (rulePreview.data?.count ?? 0) - (selfCounted ? 1 : 0))
+    : 0;
+  // Transfers are your own money moving, so there is no share to split.
+  const type = watch("type"),
+    kind = flow(type),
+    category = watch("category");
+  // What saving would do to this row's type and category, or why it can't be saved.
+  const coherent = t
+    ? reconcileEdit(t, { type: type as Transaction["type"], category })
+    : null;
+  const coherenceError = coherent && "error" in coherent ? coherent.error : "";
   const splitMode = watch("splitMode"),
     amount = watch("amount"),
     splitValue = watch("splitValue");
@@ -395,8 +673,37 @@ function TransactionForm({
   }
   return (
     <>
-      <div className="tabs">
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label="Transaction sections"
+        onKeyDown={(e) => {
+          // Arrow keys, Home and End move between tabs, as in the WAI-ARIA tabs pattern.
+          const keys: readonly string[] = t ? tabOrder : ["details"];
+          const i = keys.indexOf(tab);
+          const next =
+            e.key === "ArrowRight"
+              ? keys[(i + 1) % keys.length]
+              : e.key === "ArrowLeft"
+                ? keys[(i - 1 + keys.length) % keys.length]
+                : e.key === "Home"
+                  ? keys[0]
+                  : e.key === "End"
+                    ? keys[keys.length - 1]
+                    : null;
+          if (!next) return;
+          e.preventDefault();
+          setTab(next);
+          document.getElementById("tx-tab-" + next)?.focus();
+        }}
+      >
         <button
+          type="button"
+          role="tab"
+          id="tx-tab-details"
+          aria-selected={tab === "details"}
+          aria-controls="tx-panel-details"
+          tabIndex={tab === "details" ? 0 : -1}
           className={tab === "details" ? "active" : ""}
           onClick={() => setTab("details")}
         >
@@ -404,6 +711,12 @@ function TransactionForm({
         </button>
         {t && (
           <button
+            type="button"
+            role="tab"
+            id="tx-tab-source"
+            aria-selected={tab === "source"}
+            aria-controls="tx-panel-source"
+            tabIndex={tab === "source" ? 0 : -1}
             className={tab === "source" ? "active" : ""}
             onClick={() => setTab("source")}
           >
@@ -411,60 +724,113 @@ function TransactionForm({
           </button>
         )}
       </div>
-      {tab === "source" && t ? (
-        <div className="modal-body">
-          <dl className="detail-list">
-            <dt>Original description</dt>
-            <dd>{t.description}</dd>
-            <dt>Classification</dt>
-            <dd>
-              {t.classificationSource} · {Math.round(t.confidence * 100)}%
-              confidence
-            </dd>
-            <dt>Ledger ID</dt>
-            <dd className="mono">{t.id}</dd>
-          </dl>
-          {t.sources?.map((s) => (
-            <div className="source-card" key={s.id}>
-              <Link2 size={18} />
-              <div>
-                <strong>{s.filename ?? s.sourceType}</strong>
-                <small>
-                  {s.page ? "Page " + s.page + " · " : ""}
-                  {s.sourceType} · {Math.round(s.confidence * 100)}% extraction
-                  confidence
-                </small>
-              </div>
-            </div>
-          ))}
-          <p className="help-text">
-            Original documents are discarded after extraction. This provenance
-            stays attached to the canonical transaction.
-          </p>
-          <label>
-            Merge into another transaction
-            <input
-              placeholder="Canonical transaction ID"
-              value={mergeId}
-              onChange={(e) => setMergeId(e.target.value)}
-            />
-          </label>
-          <button
-            className="button secondary"
-            disabled={!mergeId || merge.isPending}
-            onClick={() => merge.mutate(undefined, { onSuccess: onClose })}
+      {/* Both panels stay mounted and share one grid cell, so the dialog keeps its height
+          when switching tabs and unsaved edits survive a look at the source. */}
+      <div className="tab-panels">
+        {t && (
+          <div
+            className={"modal-body" + (tab === "source" ? "" : " inactive")}
+            role="tabpanel"
+            id="tx-panel-source"
+            aria-labelledby="tx-tab-source"
+            inert={tab !== "source"}
           >
-            Merge duplicate
-          </button>
-        </div>
-      ) : (
+            <dl className="detail-list">
+              <dt>Original description</dt>
+              <dd>{t.description}</dd>
+              <dt>Classification</dt>
+              <dd>
+                {sourceLabels[t.classificationSource] ?? t.classificationSource}{" "}
+                · {Math.round(t.confidence * 100)}% confidence
+              </dd>
+              {t.bankCategory && (
+                <>
+                  <dt>Bank said</dt>
+                  <dd title={t.bankCategory}>
+                    {readableBankCategory(t.bankCategory)}
+                  </dd>
+                </>
+              )}
+            </dl>
+            {t.sources?.map((s) => {
+              const d = describeSource(s);
+              return (
+                <div className="source-card" key={s.id}>
+                  <d.icon size={18} />
+                  <div>
+                    <strong>{d.title}</strong>
+                    <small>{d.detail}</small>
+                  </div>
+                </div>
+              );
+            })}
+            {t.sources?.some((s) => documentSources.has(s.sourceType)) && (
+              <p className="help-text">
+                Original documents are discarded after extraction. Where each
+                row came from stays attached to it.
+              </p>
+            )}
+            <details className="advanced">
+              <summary>Advanced</summary>
+              <dl className="detail-list">
+                <dt>Ledger ID</dt>
+                <dd className="mono">{t.id}</dd>
+                {t.sources
+                  ?.filter((s) => s.sourceType !== "manual")
+                  .map((s) => (
+                    <Fragment key={s.id}>
+                      <dt>Extraction</dt>
+                      <dd>
+                        {s.sourceType} · {Math.round(s.confidence * 100)}%
+                        confidence
+                      </dd>
+                    </Fragment>
+                  ))}
+              </dl>
+              <label>
+                Merge into another transaction
+                <input
+                  placeholder="Ledger ID of the transaction to keep"
+                  value={mergeId}
+                  onChange={(e) => setMergeId(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!mergeId || merge.isPending}
+                onClick={() => merge.mutate(undefined, { onSuccess: onClose })}
+              >
+                Merge duplicate
+              </button>
+            </details>
+          </div>
+        )}
         <form
-          className="modal-body"
+          className={"modal-body" + (tab === "details" ? "" : " inactive")}
+          role="tabpanel"
+          id="tx-panel-details"
+          aria-labelledby="tx-tab-details"
+          inert={tab !== "details"}
           onSubmit={handleSubmit((data) => {
             setError("");
             try {
               makeSplit(data.splitMode, data.splitValue);
-              action.mutate(data, { onSuccess: onClose });
+              action.mutate(data, {
+                onSuccess: (result) => {
+                  const past =
+                    (result as { appliedToPast?: number } | undefined)
+                      ?.appliedToPast ?? 0;
+                  toast.success(
+                    !t
+                      ? addWording(data.type).done
+                      : past
+                        ? `Transaction updated. Updated ${past} past transaction${past === 1 ? "" : "s"}`
+                        : "Transaction updated",
+                  );
+                  onClose();
+                },
+              });
             } catch (e) {
               setError((e as Error).message);
             }
@@ -480,7 +846,9 @@ function TransactionForm({
               disabled={suggest.isPending}
               onClick={() =>
                 suggest.mutate(undefined, {
-                  onSuccess: (r) => setValue("category", r.category),
+                  onSuccess: (r) =>
+                    // Dirty, so accepting a suggestion sends the category on save.
+                    setValue("category", r.category, { shouldDirty: true }),
                 })
               }
             >
@@ -517,15 +885,82 @@ function TransactionForm({
             </label>
             <label>
               Category
-              <select aria-label="Category" {...register("category")}>
-                {categories.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
+              <select
+                aria-label="Category"
+                {...register("category", {
+                  // Choosing Income or Transfers (or a spending category on such a row) moves the
+                  // type with it, the same way the server will on save.
+                  onChange: (e) => {
+                    if (!t) return;
+                    userSet.current.category = true;
+                    const result = reconcileEdit(t, {
+                      category: e.target.value,
+                      type: userSet.current.type
+                        ? (getValues("type") as Transaction["type"])
+                        : undefined,
+                    });
+                    if (!("error" in result)) setValue("type", result.type);
+                  },
+                })}
+                required={!t && moneyBack(type)}
+                aria-describedby={
+                  !t && moneyBack(type) ? "money-back-hint" : undefined
+                }
+              >
+                {/* Always there on a new row, so an empty value always has text to show. */}
+                {!t && (
+                  <option value="" disabled hidden={!moneyBack(type)}>
+                    Choose a category
+                  </option>
+                )}
+                <CategoryOptions />
               </select>
+              {!t && moneyBack(type) && (
+                <small id="money-back-hint" className="field-hint">
+                  Which purchase category is this money back from?
+                </small>
+              )}
             </label>
             <label>
               Transaction type
-              <select {...register("type")}>
+              <select
+                {...register("type", {
+                  // The category follows the type (Income, Transfers, Fees & Interest) when the
+                  // row has none of its own (Other, or the old type's category) or its category
+                  // no longer fits the type. The server applies the same rule on save, so the
+                  // dialog shows the result right away.
+                  onChange: (e) => {
+                    const next = e.target.value as Transaction["type"],
+                      current = getValues("category");
+                    if (t) {
+                      // An edit follows the server's own rule (reconcileEdit) as you choose.
+                      userSet.current.type = true;
+                      const result = reconcileEdit(t, {
+                        type: next,
+                        category: userSet.current.category
+                          ? current
+                          : undefined,
+                      });
+                      if (!("error" in result))
+                        setValue("category", result.category);
+                      return;
+                    }
+                    if (
+                      current === "" ||
+                      current === "Other" ||
+                      current === typeCategory(previousType.current) ||
+                      !ruleFits(current, next)
+                    )
+                      // Money back sits with the purchase it came from, so the person picks it.
+                      setValue(
+                        "category",
+                        moneyBack(next) ? "" : (typeCategory(next) ?? "Other"),
+                      );
+                    previousType.current = next;
+                    onTypeChange?.(next);
+                  },
+                })}
+              >
                 {typeSchema.options.map((type) => (
                   <option key={type} value={type}>
                     {type.replaceAll("_", " ")}
@@ -534,44 +969,60 @@ function TransactionForm({
               </select>
             </label>
           </div>
-          <div className="split-box">
-            <div>
-              <span className="eyebrow">WHAT’S REALLY YOURS</span>
-              <h3>
-                Your share <strong>{money(preview)}</strong>
-              </h3>
-            </div>
-            <div className="form-grid">
-              <label>
-                Split this expense
-                <select {...register("splitMode")}>
-                  <option value="mine">Mine · 100%</option>
-                  <option value="equal">Split equally</option>
-                  <option value="percent">Custom percentage</option>
-                  <option value="amount">My dollar amount</option>
-                  <option value="others">Entirely someone else’s</option>
-                </select>
-              </label>
-              {["equal", "percent", "amount"].includes(splitMode) && (
+          {coherenceError ? (
+            <p role="alert" className="inline-error">
+              {coherenceError}
+            </p>
+          ) : (
+            t &&
+            type !== t.type && (
+              <p className="notice amber type-change-note" role="status">
+                This will change the type from {typeName(t.type)} to{" "}
+                {typeName(type)}:{" "}
+                {typeEffect(type, category, preview, t.direction)}.
+              </p>
+            )
+          )}
+          {kind !== "transfer" && (
+            <div className="split-box">
+              <div>
+                <span className="eyebrow">WHAT’S REALLY YOURS</span>
+                <h3>
+                  Your share <strong>{money(preview)}</strong>
+                </h3>
+              </div>
+              <div className="form-grid">
                 <label>
-                  {splitMode === "equal"
-                    ? "Number of people"
-                    : splitMode === "percent"
-                      ? "My percentage"
-                      : "My amount ($)"}
-                  <input
-                    inputMode="decimal"
-                    required
-                    {...register("splitValue")}
-                  />
+                  {kind === "in" ? "Split this amount" : "Split this expense"}
+                  <select {...register("splitMode")}>
+                    <option value="mine">Mine · 100%</option>
+                    <option value="equal">Split equally</option>
+                    <option value="percent">Custom percentage</option>
+                    <option value="amount">My dollar amount</option>
+                    <option value="others">Entirely someone else’s</option>
+                  </select>
                 </label>
-              )}
+                {["equal", "percent", "amount"].includes(splitMode) && (
+                  <label>
+                    {splitMode === "equal"
+                      ? "Number of people"
+                      : splitMode === "percent"
+                        ? "My percentage"
+                        : "My amount ($)"}
+                    <input
+                      inputMode="decimal"
+                      required
+                      {...register("splitValue")}
+                    />
+                  </label>
+                )}
+              </div>
+              <small>
+                Original statement amount stays intact. Equal splits assign
+                remainder cents starting with you.
+              </small>
             </div>
-            <small>
-              Original statement amount stays intact. Equal splits assign
-              remainder cents starting with you.
-            </small>
-          </div>
+          )}
           <label>
             Notes
             <textarea rows={2} maxLength={2000} {...register("notes")} />
@@ -594,6 +1045,13 @@ function TransactionForm({
               <input type="checkbox" {...register("learn")} />
               Always use this category for this merchant
             </label>
+            {pastCount > 0 && (
+              <label className="sub-option">
+                <input type="checkbox" {...register("applyToPast")} />
+                Also update {pastCount} past transaction
+                {pastCount === 1 ? "" : "s"} from {ruleMerchant}
+              </label>
+            )}
             <label>
               <input type="checkbox" {...register("recurring")} />
               This is a recurring bill or subscription
@@ -623,13 +1081,17 @@ function TransactionForm({
             </button>
             <button
               className="button"
-              disabled={action.isPending || !bootstrap.accounts.length}
+              disabled={
+                action.isPending ||
+                !bootstrap.accounts.length ||
+                !!coherenceError
+              }
             >
               {action.isPending
                 ? "Saving…"
                 : t
                   ? "Save & confirm"
-                  : "Add expense"}
+                  : addWording(type).button}
               <ArrowUpRight size={16} />
             </button>
           </div>
@@ -639,7 +1101,7 @@ function TransactionForm({
             </p>
           )}
         </form>
-      )}
+      </div>
     </>
   );
 }

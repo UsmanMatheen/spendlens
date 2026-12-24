@@ -5,11 +5,24 @@ import {
   duplicateCandidate,
   normalizeMerchant,
   total,
+  typeCategory,
+  ruleFits,
+  reconcileEdit,
 } from "../shared/ledger";
-import { analyze, detectRecurring } from "../shared/analytics";
+import { analyze, changeBps, detectRecurring } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
 import {
+  fromPlaid,
+  fromBankLabel,
+  plaidType,
+  plaidDetailed,
+  plaidUnmapped,
+} from "../shared/categories";
+import { readFileSync } from "node:fs";
+import {
   transactionInput,
+  nonSpendingCategories,
+  spendingCategories,
   type Transaction,
   type Budget,
 } from "../shared/types";
@@ -33,6 +46,7 @@ function tx(overrides: Partial<Transaction> = {}): Transaction {
     removed: false,
     review: false,
     reviewReason: null,
+    bankCategory: null,
     duplicateOf: null,
     confidence: 1,
     classificationSource: "keyword",
@@ -214,6 +228,111 @@ describe("analytics grounded in observed transactions", () => {
     expect(a.pendingCents).toBe(10000);
     expect(a.discretionaryCents).toBe(90000);
   });
+  it("gives no percentage change when last month's base is too small to compare", () => {
+    expect(changeBps(10000, 5000)).toBe(10000);
+    expect(changeBps(4000, 6000)).toBe(-3333);
+    // A $6 month is not a base: no "6097.7% more".
+    expect(changeBps(37185, 600)).toBe(null);
+    expect(changeBps(1000, 4999)).toBe(null);
+    expect(changeBps(1000, 0)).toBe(null);
+    // Above $50 but under a tenth of this month (history that started mid-month).
+    expect(changeBps(600000, 5900)).toBe(null);
+    expect(changeBps(59000, 5900)).toBe(90000);
+    const a = analyze(
+      [
+        tx({ personalCents: 37185, amountCents: 37185 }),
+        tx({
+          id: "p",
+          date: "2026-08-10",
+          personalCents: 600,
+          amountCents: 600,
+        }),
+      ],
+      [budget],
+      "2026-09",
+      "2026-09-23",
+    );
+    expect(a.previousCents).toBe(600);
+    expect(a.changeBps).toBe(null);
+    expect(a.categories[0]).toMatchObject({
+      category: "Groceries",
+      previousCents: 600,
+      changeBps: null,
+    });
+  });
+  it("leaves income and transfers out of every spending figure", () => {
+    const spendingOnly = [
+      tx({ id: "g" }),
+      tx({
+        id: "n",
+        date: "2026-09-06",
+        merchant: "Netflix",
+        category: "Streaming",
+        amountCents: 2299,
+        personalCents: 2299,
+      }),
+    ];
+    const moneyMovement = [
+      tx({
+        id: "i",
+        type: "income",
+        category: "Income",
+        direction: "credit",
+        merchant: "Acme",
+        amountCents: 500000,
+        personalCents: 500000,
+      }),
+      tx({
+        id: "w",
+        type: "reward",
+        category: "Income",
+        direction: "credit",
+        merchant: "Cashback",
+        amountCents: 1500,
+        personalCents: 1500,
+      }),
+      tx({
+        id: "p",
+        type: "credit_card_payment",
+        category: "Transfers",
+        merchant: "Chase",
+        amountCents: 90000,
+        personalCents: 90000,
+      }),
+      tx({
+        id: "s",
+        type: "internal_transfer",
+        category: "Transfers",
+        merchant: "Savings",
+        amountCents: 50000,
+        personalCents: 50000,
+      }),
+    ];
+    // Monthly transfers and pay must not look like bills either.
+    const history = ["2026-06-01", "2026-07-01", "2026-08-01"].flatMap((date) =>
+      moneyMovement.map((t) => ({ ...t, id: t.id + date, date })),
+    );
+    const base = analyze(spendingOnly, [budget], "2026-09", "2026-09-23");
+    const a = analyze(
+      [...spendingOnly, ...moneyMovement, ...history],
+      [budget],
+      "2026-09",
+      "2026-09-23",
+    );
+    expect(a.personalCents).toBe(base.personalCents);
+    expect(a.grossCents).toBe(base.grossCents);
+    expect(a.remainingCents).toBe(base.remainingCents);
+    expect(a.noSpendDays).toBe(base.noSpendDays);
+    expect(a.categories.map((c) => c.category)).toEqual(
+      base.categories.map((c) => c.category),
+    );
+    expect(a.merchants.map((m) => m.merchant)).toEqual(
+      base.merchants.map((m) => m.merchant),
+    );
+    expect(a.recurring).toEqual([]);
+    expect(a.anomalies).toEqual([]);
+    expect(a.monthlyTrend).toEqual(base.monthlyTrend);
+  });
   it("treats leap years and short previous months fairly", () => {
     const a = analyze(
       [tx({ date: "2024-02-29" })],
@@ -254,5 +373,531 @@ describe("deterministic imports", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].amountCents).toBe(7532);
     expect(rows[1].direction).toBe("credit");
+  });
+});
+
+describe("category path", () => {
+  const row = (extra: Record<string, unknown> = {}) =>
+    transactionInput.parse({
+      accountId: "a",
+      date: "2026-12-19",
+      description: "KFC 1234",
+      amountCents: 1000,
+      sourceType: "plaid",
+      ...extra,
+    });
+  const kfc = {
+    primary: "FOOD_AND_DRINK",
+    detailed: "FOOD_AND_DRINK_FAST_FOOD",
+  };
+  it("maps Plaid detailed codes, falls back to primary, and reads confidence", () => {
+    expect(fromPlaid({ ...kfc, confidence_level: "VERY_HIGH" })).toEqual({
+      label: "FOOD_AND_DRINK_FAST_FOOD",
+      category: "Fast Food",
+      confidence: 0.95,
+    });
+    expect(
+      fromPlaid({ primary: "TRAVEL", detailed: "TRAVEL_SOMETHING_NEW" }),
+    ).toEqual({
+      label: "TRAVEL_SOMETHING_NEW",
+      category: "Travel",
+      confidence: 0.6,
+    });
+    // Income has no spending category, but the raw code is still kept.
+    expect(fromPlaid({ primary: "INCOME", detailed: "INCOME_WAGES" })).toEqual({
+      label: "INCOME_WAGES",
+      category: undefined,
+      confidence: 0.75,
+    });
+    // An ambiguous family is never guessed.
+    expect(
+      fromPlaid({ primary: "TRANSPORTATION", detailed: "TRANSPORTATION_NEW" })
+        ?.category,
+    ).toBe(undefined);
+    expect(fromBankLabel("Food & Drink")?.category).toBe("Restaurants");
+  });
+  it("applies user, rule, confident bank, keyword, unsure bank, then review", () => {
+    const bank = (confidence: number) => ({
+      bankCategory: {
+        label: "FOOD_AND_DRINK_FAST_FOOD",
+        category: "Fast Food",
+        confidence,
+      },
+    });
+    const rules = [
+      {
+        id: "r",
+        userId: "u",
+        pattern: "kfc",
+        merchant: "KFC",
+        category: "Restaurants",
+        active: true,
+        timesApplied: 0,
+      },
+    ];
+    expect(
+      classify(row({ ...bank(0.95), category: "Snacks" }), rules),
+    ).toMatchObject({ category: "Snacks", classificationSource: "user" });
+    expect(classify(row(bank(0.95)), rules)).toMatchObject({
+      category: "Restaurants",
+      classificationSource: "rule",
+    });
+    expect(classify(row(bank(0.95)))).toMatchObject({
+      category: "Fast Food",
+      classificationSource: "bank",
+      bankCategory: "FOOD_AND_DRINK_FAST_FOOD",
+      review: false,
+    });
+    // Inside one family a keyword refines a confident bank category...
+    expect(
+      classify(
+        row({
+          description: "NETFLIX.COM",
+          bankCategory: {
+            label: "ENTERTAINMENT_TV_AND_MOVIES",
+            category: "Movies",
+            confidence: 0.95,
+          },
+        }),
+      ),
+    ).toMatchObject({ category: "Streaming", classificationSource: "keyword" });
+    // ...but across families the confident bank category wins over a keyword false match.
+    expect(
+      classify(
+        row({
+          description: "SHELL BEACH GRILL",
+          bankCategory: {
+            label: "FOOD_AND_DRINK_RESTAURANT",
+            category: "Restaurants",
+            confidence: 0.95,
+          },
+        }),
+      ),
+    ).toMatchObject({ category: "Restaurants", classificationSource: "bank" });
+    // A keyword outranks an unsure bank category.
+    expect(
+      classify(
+        row({
+          description: "STARBUCKS 8391",
+          bankCategory: {
+            label: "FOOD_AND_DRINK_RESTAURANT",
+            category: "Restaurants",
+            confidence: 0.75,
+          },
+        }),
+      ),
+    ).toMatchObject({ category: "Coffee", classificationSource: "keyword" });
+    expect(classify(row(bank(0.5)))).toMatchObject({
+      category: "Fast Food",
+      classificationSource: "bank",
+      review: true,
+    });
+    expect(classify(row())).toMatchObject({
+      category: "Other",
+      classificationSource: "review",
+      review: true,
+    });
+  });
+  it("gives income and transfers their own categories from the type, never a spending one", () => {
+    const credit = (description: string, extra: Record<string, unknown> = {}) =>
+      classify(row({ description, direction: "credit", ...extra }));
+    expect(credit("ACME CORP PAYROLL")).toMatchObject({
+      type: "income",
+      category: "Income",
+      classificationSource: "type",
+      review: false,
+    });
+    // A keyword in the description does not turn income into spending (Comcast keyword is Internet).
+    expect(credit("COMCAST PAYROLL DIRECT DEP")).toMatchObject({
+      type: "income",
+      category: "Income",
+    });
+    // Plaid income has no mapped bank category; the type decides.
+    expect(
+      credit("GUSTO", {
+        type: "income",
+        bankCategory: { label: "INCOME_WAGES", confidence: 0.95 },
+      }),
+    ).toMatchObject({ category: "Income", bankCategory: "INCOME_WAGES" });
+    expect(credit("CASHBACK REWARD")).toMatchObject({
+      type: "reward",
+      category: "Income",
+    });
+    expect(
+      classify(row({ description: "CHASE CREDIT CARD PAYMENT" })),
+    ).toMatchObject({
+      type: "credit_card_payment",
+      category: "Transfers",
+      review: false,
+    });
+    expect(
+      classify(row({ description: "INTERNAL TRANSFER TO SAVINGS" })),
+    ).toMatchObject({ type: "internal_transfer", category: "Transfers" });
+    expect(
+      classify(
+        row({
+          description: "SHELL TRANSFER",
+          type: "internal_transfer",
+          bankCategory: {
+            label: "TRANSFER_OUT_SAVINGS",
+            category: "Gas",
+            confidence: 0.95,
+          },
+        }),
+      ),
+    ).toMatchObject({ category: "Transfers" });
+    // Your choice always wins.
+    expect(credit("ACME CORP PAYROLL", { category: "Gifts" })).toMatchObject({
+      category: "Gifts",
+      classificationSource: "user",
+    });
+    // A rule applies only on its side of the line: a spending rule never turns pay into spending...
+    const rule = (pattern: string, category: string) => ({
+      id: "r",
+      userId: "u",
+      pattern,
+      merchant: "M",
+      category,
+      active: true,
+      timesApplied: 0,
+    });
+    expect(
+      classify(row({ description: "ACME CORP PAYROLL", direction: "credit" }), [
+        rule("acme corp payroll", "Gifts"),
+      ]),
+    ).toMatchObject({ category: "Income", classificationSource: "type" });
+    // ...an Income or Transfers rule never turns spending into Income...
+    expect(
+      classify(row({ description: "ACME STORE" }), [
+        rule("acme store", "Income"),
+      ]),
+    ).toMatchObject({
+      type: "expense",
+      category: "Other",
+      classificationSource: "review",
+    });
+    // ...but each applies to rows on its own side, and a spending rule still files refunds.
+    expect(
+      classify(row({ description: "ACME CORP PAYROLL", direction: "credit" }), [
+        rule("acme corp payroll", "Transfers"),
+      ]),
+    ).toMatchObject({ category: "Transfers", classificationSource: "rule" });
+    expect(
+      classify(row({ description: "ACME STORE REFUND", direction: "credit" }), [
+        rule("acme store refund", "Gifts"),
+      ]),
+    ).toMatchObject({
+      type: "refund",
+      category: "Gifts",
+      classificationSource: "rule",
+    });
+    expect(ruleFits("Gifts", "refund")).toBe(true);
+    expect(ruleFits("Gifts", "income")).toBe(false);
+    expect(ruleFits("Income", "reward")).toBe(true);
+    expect(ruleFits("Transfers", "expense")).toBe(false);
+  });
+  it("keeps a row's category and type coherent when you edit one of them", () => {
+    const debit = { direction: "debit" as const },
+      credit = { direction: "credit" as const };
+    const groceries = {
+        ...debit,
+        type: "expense" as const,
+        category: "Groceries",
+      },
+      pay = { ...credit, type: "income" as const, category: "Income" },
+      coffee = { ...debit, type: "expense" as const, category: "Coffee" };
+    // Choosing a category sets the type that goes with it.
+    expect(
+      reconcileEdit(
+        { ...credit, type: "refund", category: "Amazon" },
+        { category: "Income" },
+      ),
+    ).toEqual({ type: "income", category: "Income" });
+    expect(reconcileEdit(groceries, { category: "Transfers" })).toEqual({
+      type: "internal_transfer",
+      category: "Transfers",
+    });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "credit_card_payment", category: "Transfers" },
+        { category: "Transfers" },
+      ),
+    ).toEqual({ type: "credit_card_payment", category: "Transfers" });
+    // A spending category never silently turns income or a transfer into spending: the type
+    // has to be changed first (Payroll under Groceries would be a $2,500 refund).
+    expect(reconcileEdit(pay, { category: "Groceries" })).toEqual({
+      error:
+        "Income can't be filed under a spending category. If this is money back from a purchase, change the type to Refund first.",
+    });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "reward", category: "Income" },
+        { category: "Coffee" },
+      ),
+    ).toMatchObject({ error: expect.stringMatching(/^Income can't.*Refund/) });
+    expect(
+      reconcileEdit(
+        { ...debit, type: "income", category: "Income" },
+        { category: "Coffee" },
+      ),
+    ).toMatchObject({ error: expect.stringMatching(/^Income can't.*Expense/) });
+    expect(
+      reconcileEdit(
+        { ...debit, type: "internal_transfer", category: "Transfers" },
+        { category: "Rent" },
+      ),
+    ).toEqual({
+      error:
+        "A transfer can't be filed under a spending category. If this was a purchase, change the type to Expense first.",
+    });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "credit_card_payment", category: "Transfers" },
+        { category: "Amazon" },
+      ),
+    ).toMatchObject({
+      error: expect.stringMatching(/^A transfer can't.*Refund/),
+    });
+    // Changing the type explicitly, with the category, is allowed.
+    expect(
+      reconcileEdit(
+        { ...debit, type: "internal_transfer", category: "Transfers" },
+        { type: "expense", category: "Rent" },
+      ),
+    ).toEqual({ type: "expense", category: "Rent" });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "reward", category: "Income" },
+        { category: "Income" },
+      ),
+    ).toEqual({ type: "reward", category: "Income" });
+    // Other says nothing about the type; spending rows keep theirs.
+    expect(reconcileEdit(pay, { category: "Other" })).toEqual({
+      type: "income",
+      category: "Other",
+    });
+    expect(reconcileEdit(groceries, { category: "Coffee" })).toEqual({
+      type: "expense",
+      category: "Coffee",
+    });
+    // Choosing a type moves a category that no longer fits.
+    expect(reconcileEdit(coffee, { type: "internal_transfer" })).toEqual({
+      type: "internal_transfer",
+      category: "Transfers",
+    });
+    expect(reconcileEdit(pay, { type: "refund" })).toEqual({
+      type: "refund",
+      category: "Other",
+    });
+    expect(
+      reconcileEdit(
+        { ...debit, type: "expense", category: "Other" },
+        { type: "fee" },
+      ),
+    ).toEqual({ type: "fee", category: "Fees & Interest" });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "refund", category: "Amazon" },
+        { type: "reimbursement" },
+      ),
+    ).toEqual({ type: "reimbursement", category: "Amazon" });
+    // The form sends unchanged fields too; they are not a change.
+    expect(
+      reconcileEdit(coffee, { type: "expense", category: "Coffee" }),
+    ).toEqual({ type: "expense", category: "Coffee" });
+    // Money going out filed as income is an income reversal (a payroll clawback): it leaves
+    // spending and reduces income.
+    expect(reconcileEdit(coffee, { type: "income" })).toEqual({
+      type: "income",
+      category: "Income",
+    });
+    expect(reconcileEdit(groceries, { category: "Income" })).toEqual({
+      type: "income",
+      category: "Income",
+    });
+    // Money going out is never money back, and money coming in is never an expense.
+    expect(reconcileEdit(coffee, { type: "refund" })).toMatchObject({
+      error: expect.stringMatching(/going out/),
+    });
+    expect(reconcileEdit(pay, { type: "expense" })).toMatchObject({
+      error: expect.stringMatching(/coming in/),
+    });
+    // Both changed and contradicting each other.
+    expect(
+      reconcileEdit(
+        { ...credit, type: "refund", category: "Amazon" },
+        { type: "income", category: "Groceries" },
+      ),
+    ).toMatchObject({ error: expect.stringMatching(/Groceries.*income/) });
+    // Sent alongside a new type, the unchanged category is not a choice, so it moves.
+    expect(reconcileEdit(pay, { type: "refund", category: "Income" })).toEqual({
+      type: "refund",
+      category: "Other",
+    });
+    expect(
+      reconcileEdit(groceries, { type: "internal_transfer", category: "Rent" }),
+    ).toMatchObject({ error: expect.any(String) });
+    // Both changed and coherent.
+    expect(reconcileEdit(pay, { type: "refund", category: "Gifts" })).toEqual({
+      type: "refund",
+      category: "Gifts",
+    });
+    // An untouched row with an old mismatch (a bank fee refund) is not rejected.
+    expect(
+      reconcileEdit(
+        { ...credit, type: "fee", category: "Fees & Interest" },
+        { category: "Fees & Interest" },
+      ),
+    ).toEqual({ type: "fee", category: "Fees & Interest" });
+  });
+  it("recognizes card payments in common bank wording, but not bill autopays", () => {
+    const typeOf = (description: string) =>
+      classify(row({ description, direction: "credit" })).type;
+    for (const d of [
+      "CHASE CREDIT CRD AUTOPAY",
+      "CHASE CREDIT CRD AUTOPAY 241201 PPD ID: 4760039224",
+      "CREDIT CARD PAYMENT",
+      "AUTOPAY PAYMENT - THANK YOU",
+      "AUTOMATIC PAYMENT - THANK YOU",
+      "ONLINE PAYMENT THANK YOU",
+      "PAYMENT THANK YOU-MOBILE",
+      "PAYMENT TO CHASE CARD ENDING IN 1234",
+      "CITI CARD ONLINE PAYMENT",
+      "DISCOVER E-PAYMENT 2931",
+      "AMEX EPAYMENT ACH PMT",
+      "CAPITAL ONE CRCARDPMT",
+      "CAPITAL ONE ONLINE PMT",
+      "BARCLAYCARD US AUTOPAY",
+    ])
+      expect(typeOf(d), d).toBe("credit_card_payment");
+    const debitType = (description: string) =>
+      classify(row({ description })).type;
+    for (const d of [
+      "COMED AUTOPAY",
+      "COMED AUTOPAY PAYMENT",
+      "XFINITY AUTOPAY",
+      "VERIZON WIRELESS EPAY",
+      "STATE FARM INSURANCE AUTOPAY",
+      "CHASE MORTGAGE AUTOPAY",
+      "CHASE AUTO LOAN EPAY",
+      "PAYMENT TO COMED",
+      "CARDINAL HEALTH",
+      "AMEX TRAVEL BOOKING",
+    ])
+      expect(debitType(d), d).toBe("expense");
+  });
+  it("keeps refunds and reimbursements with their purchase category, out of Income", () => {
+    expect(
+      classify(row({ description: "AMAZON REFUND", direction: "credit" })),
+    ).toMatchObject({ type: "refund", category: "Amazon" });
+    expect(
+      classify(row({ description: "REFUND 8812", direction: "credit" })),
+    ).toMatchObject({
+      type: "refund",
+      category: "Other",
+      classificationSource: "type",
+      review: false,
+    });
+    expect(
+      classify(
+        row({ description: "STARBUCKS REIMBURSEMENT", direction: "credit" }),
+      ),
+    ).toMatchObject({ type: "reimbursement", category: "Coffee" });
+  });
+  it("never puts a spending transaction into Income or Transfers by itself", () => {
+    for (const description of [
+      "ACME PAYROLL",
+      "TRANSFERWISE FEE",
+      "CREDIT CARD PAYMENT",
+      "INCOME TAX PREP",
+      "UNKNOWN 876",
+    ]) {
+      const result = classify(row({ description, type: "expense" }));
+      expect(nonSpendingCategories).not.toContain(result.category);
+    }
+    expect(
+      classify(row({ description: "LATE FEE", direction: "credit" })),
+    ).toMatchObject({
+      type: "fee",
+      category: "Fees & Interest",
+      classificationSource: "type",
+    });
+    expect(typeCategory("income")).toBe("Income");
+    expect(typeCategory("credit_card_payment")).toBe("Transfers");
+    expect(typeCategory("expense")).toBe(undefined);
+    expect(spendingCategories).not.toContain("Income");
+    expect(spendingCategories).not.toContain("Transfers");
+    expect(spendingCategories).toContain("Other");
+  });
+  it("maps every code in Plaid's published taxonomy, or leaves it out on purpose", () => {
+    const codes = readFileSync(
+      new URL("./fixtures/plaid-pfc.txt", import.meta.url),
+      "utf8",
+    )
+      .split(/\r?\n/)
+      .filter((l) => l && !l.startsWith("#"));
+    expect(codes.length).toBeGreaterThan(100);
+    const missing = codes.filter(
+      (c) => !(c in plaidDetailed) && !plaidUnmapped.has(c),
+    );
+    expect(missing).toEqual([]);
+    const both = Object.keys(plaidDetailed).filter((c) => plaidUnmapped.has(c));
+    expect(both).toEqual([]);
+    // No stale or misspelled codes in the tables.
+    const known = new Set(codes);
+    expect(
+      [...Object.keys(plaidDetailed), ...plaidUnmapped].filter(
+        (c) => !known.has(c),
+      ),
+    ).toEqual([]);
+  });
+  it("derives the transaction type from Plaid's category", () => {
+    const t = (detailed: string) =>
+      plaidType({ primary: detailed.split("_")[0], detailed });
+    expect(
+      plaidType({
+        primary: "LOAN_PAYMENTS",
+        detailed: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
+      }),
+    ).toBe("credit_card_payment");
+    expect(
+      plaidType({ primary: "TRANSFER_OUT", detailed: "TRANSFER_OUT_SAVINGS" }),
+    ).toBe("internal_transfer");
+    // Money sent to someone else may be spending, so the description decides.
+    expect(
+      plaidType({
+        primary: "TRANSFER_OUT",
+        detailed: "TRANSFER_OUT_OTHER_TRANSFER_OUT",
+      }),
+    ).toBe(undefined);
+    expect(t("INCOME_WAGES")).toBe("income");
+    expect(
+      plaidType({
+        primary: "BANK_FEES",
+        detailed: "BANK_FEES_INTEREST_CHARGE",
+      }),
+    ).toBe("interest");
+    expect(
+      plaidType({ primary: "BANK_FEES", detailed: "BANK_FEES_LATE_FEES" }),
+    ).toBe("fee");
+    expect(
+      plaidType({
+        primary: "LOAN_DISBURSEMENTS",
+        detailed: "LOAN_DISBURSEMENTS_AUTO",
+      }),
+    ).toBe("internal_transfer");
+    expect(plaidType({ ...kfc })).toBe(undefined);
+  });
+  it("reads a Category column from bank CSV exports", () => {
+    const p = parseCSV(
+      "Date,Description,Amount,Category\n2026-12-01,TECTRA INC,12.00,Food & Drink",
+      "a",
+    );
+    expect(p.rows[0].bankCategory?.category).toBe("Restaurants");
+    expect(classify(p.rows[0])).toMatchObject({
+      category: "Restaurants",
+      classificationSource: "bank",
+      bankCategory: "Food & Drink",
+    });
   });
 });

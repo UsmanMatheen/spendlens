@@ -1,5 +1,7 @@
 import type { Transaction, TransactionInput, Rule } from "./types";
+import { nonSpendingCategories } from "./types";
 import { sum } from "./money";
+import { sameFamily } from "./categories";
 export const spendingTypes = new Set(["expense", "fee", "interest"]);
 export function spend(
   t: Transaction,
@@ -16,6 +18,20 @@ export function spend(
   const amount = personal ? t.personalCents : t.amountCents;
   if (t.type === "refund") return -amount;
   return spendingTypes.has(t.type) ? amount : 0;
+}
+/**
+ * The amount a row moved, whatever its type: for totals of money received or transferred
+ * (Income, Transfers), which spending totals leave out. Same exclusions as `spend`.
+ */
+export function moved(t: Transaction, personal = true, includePending = false) {
+  if (
+    t.removed ||
+    t.excluded ||
+    t.duplicateOf ||
+    (t.pending && !includePending)
+  )
+    return 0;
+  return personal ? t.personalCents : t.amountCents;
 }
 export const total = (
   ts: Transaction[],
@@ -64,15 +80,158 @@ const keywords: [RegExp, string][] = [
   [/insurance/i, "Insurance"],
   [/pharmacy|walgreens|cvs/i, "Pharmacy"],
 ];
+/**
+ * The category a transaction type sets by itself, or undefined when the merchant decides.
+ * Income and rewards are money you received; transfers and card payments move money between
+ * your own accounts; fees and interest are their own spending category. Refunds and
+ * reimbursements are left to the merchant so they sit with the purchase they relate to.
+ */
+export function typeCategory(
+  type: Transaction["type"],
+): "Income" | "Transfers" | "Fees & Interest" | undefined {
+  switch (type) {
+    case "income":
+    case "reward":
+      return "Income";
+    case "internal_transfer":
+    case "credit_card_payment":
+      return "Transfers";
+    case "fee":
+    case "interest":
+      return "Fees & Interest";
+    default:
+      return undefined;
+  }
+}
+/**
+ * Whether a merchant rule's category may file a row of this type. Rules stay on their side of
+ * the line: an Income or Transfers rule files only income, reward, transfer and card-payment
+ * rows; a spending rule files every other type (refunds and reimbursements included, since they
+ * sit with their purchase) and never moves money received or transferred. Used by `classify`
+ * and by refiling past rows, so both agree. Your own choice on a row is not limited by this.
+ */
+export function ruleFits(category: string, type: Transaction["type"]): boolean {
+  const isNonSpending = (c: string | undefined) =>
+    (nonSpendingCategories as readonly (string | undefined)[]).includes(c);
+  return isNonSpending(category) === isNonSpending(typeCategory(type));
+}
+type TxType = Transaction["type"];
+/**
+ * Types a row's direction rules out. Money going out is never money back (refund,
+ * reimbursement); money coming in is never spending (expense, fee, interest; that is a refund).
+ * Income or a reward going out is allowed: it is a reversal, such as a payroll clawback, and
+ * reduces income. Transfers go either way.
+ */
+const notOnDebit: readonly TxType[] = ["refund", "reimbursement"],
+  notOnCredit: readonly TxType[] = ["expense", "fee", "interest"];
+/**
+ * Keeps a row's category and type coherent when you edit one of them (documented in
+ * FINANCIAL_CALCULATIONS.md, "Category and type"). The type decides how a row counts, so a
+ * category can never say one thing while the type counts another.
+ * - Choosing Income makes the type income (a reward stays a reward); Transfers makes it an
+ *   own-account transfer (a card payment stays one). Other says nothing and changes no type.
+ * - Choosing any other category on an income or transfer row is refused: it would silently
+ *   make the row spending (a salary under Groceries would be a $2,500 refund). Changing the type
+ *   to Refund or Expense together with the category is allowed.
+ * - Choosing a type moves a category that no longer fits (or was Other, or the old type's own
+ *   category) to the new type's own category, or Other.
+ * - Money going out is never a refund or reimbursement, and money coming in is never an
+ *   expense, fee or interest. Income going out is an income reversal and reduces income.
+ *   Changing both to things that contradict is refused.
+ * Values equal to the stored ones are not changes (the edit form sends every field). A row that
+ * neither edit touches is never refused, even if older data left it mismatched.
+ */
+export function reconcileEdit(
+  row: { direction: "debit" | "credit"; type: TxType; category: string },
+  change: { type?: TxType; category?: string },
+): { type: TxType; category: string } | { error: string } {
+  const typeChanged = change.type !== undefined && change.type !== row.type,
+    categoryChanged =
+      change.category !== undefined && change.category !== row.category;
+  if (!typeChanged && !categoryChanged)
+    return { type: row.type, category: row.category };
+  let type = typeChanged ? change.type! : row.type,
+    category = categoryChanged ? change.category! : row.category;
+  const fits = (c: string, t: TxType) => c === "Other" || ruleFits(c, t);
+  if (categoryChanged && !typeChanged) {
+    if (category === "Income")
+      type = type === "income" || type === "reward" ? type : "income";
+    else if (category === "Transfers")
+      type =
+        type === "internal_transfer" || type === "credit_card_payment"
+          ? type
+          : "internal_transfer";
+    else if (!fits(category, type))
+      // Never silently turn income or a transfer into spending: a salary filed under
+      // Groceries would become a refund larger than anything bought. The type changes first.
+      return {
+        error: `${type === "income" || type === "reward" ? "Income" : "A transfer"} can't be filed under a spending category. ${
+          row.direction === "credit"
+            ? "If this is money back from a purchase, change the type to Refund first."
+            : "If this was a purchase, change the type to Expense first."
+        }`,
+      };
+  }
+  if (typeChanged && !categoryChanged) {
+    if (
+      category === "Other" ||
+      category === typeCategory(row.type) ||
+      !fits(category, type)
+    )
+      category = typeCategory(type) ?? "Other";
+  }
+  const label = type.replace(/_/g, " ");
+  if (
+    type !== row.type &&
+    row.direction === "debit" &&
+    notOnDebit.includes(type)
+  )
+    return {
+      error: `This transaction is money going out, so its type can't be ${label}. Choose expense, fee, interest, income or a transfer.`,
+    };
+  if (
+    type !== row.type &&
+    row.direction === "credit" &&
+    notOnCredit.includes(type)
+  )
+    return {
+      error: `This transaction is money coming in, so its type can't be ${label}. Choose refund for money back from a purchase, income, or a transfer.`,
+    };
+  if (!fits(category, type))
+    return {
+      error: `${category} doesn't go with the type ${label}. Income goes with income or rewards, Transfers with transfers or card payments, and every other category with spending, refunds or reimbursements.`,
+    };
+  return { type, category };
+}
+// Paying a card balance, in the wording banks and card issuers use on statements. An autopay
+// or e-pay alone is not enough (utilities, phone and insurance bills use the same words), so
+// it must name a card or a card issuer. Loans, mortgages and insurance are never card payments.
+const cardIssuers =
+  /\b(chase|citi|citibank|amex|american express|discover|capital one|barclay(card|s)?|synchrony|apple card)\b/i;
+const payWords =
+  /\b(autopay|auto pay|e-?pay(ment)?|online (payment|pmt)|crcardpmt|card ?pmt)\b/i;
+const cardPayment: RegExp[] = [
+  /credit.?card.*pay/i,
+  /\bcard payment\b/i,
+  /payment.*thank/i,
+  /^\s*(autopay|automatic) payment\b/i,
+  /\b(card|crd|cc)\b.{0,20}\b(autopay|auto pay|e-?pay(ment)?|online (payment|pmt)|payment)\b/i,
+  /\bpayment to\b.{0,30}\b(card|crd)\b/i,
+  /crcardpmt/i,
+];
+export function isCardPayment(description: string): boolean {
+  if (/mortgage|\bloan\b|\blease\b|insurance/i.test(description)) return false;
+  return (
+    cardPayment.some((p) => p.test(description)) ||
+    (cardIssuers.test(description) && payWords.test(description))
+  );
+}
 export function classify(input: TransactionInput, rules: Rule[] = []) {
   const merchant = normalizeMerchant(input.merchant ?? input.description),
     d = input.description;
   let type = input.type;
   if (!type) {
-    if (
-      /credit.?card.*pay|card payment|payment.*thank|autopay.*payment/i.test(d)
-    )
-      type = "credit_card_payment";
+    if (isCardPayment(d)) type = "credit_card_payment";
     else if (/\btransfer\b|\bxfer\b/i.test(d)) type = "internal_transfer";
     else if (/cashback|cash back|reward/i.test(d)) type = "reward";
     else if (/reimburs/i.test(d)) type = "reimbursement";
@@ -87,33 +246,53 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
   const rule = rules.find(
     (r) => r.active && r.pattern === merchant.toLowerCase(),
   );
-  const category =
-    input.category ??
-    rule?.category ??
-    (type === "fee" || type === "interest"
-      ? "Fees & Interest"
-      : (keywords.find(([p]) => p.test(merchant + " " + d))?.[1] ?? "Other"));
-  const known = category !== "Other" || !spendingTypes.has(type);
-  const confidence = Math.min(
-    input.confidence,
-    input.category || rule ? 1 : known ? 0.96 : 0.4,
-  );
+  // Category path, most trusted first (documented in AI_PIPELINE.md):
+  // 1 your choice, 2 your learned rule (only on its side of the line, see `ruleFits`), 3 the
+  // type's own category (Income, Transfers, Fees & Interest), 4 a confident bank category (a keyword in the same family refines it),
+  // 5 the app's keywords, 6 a less certain bank category, 7 Other for a refund or
+  // reimbursement with no merchant match, 8 Other for review.
+  // Keywords, bank categories and rules never put a spending row into Income or Transfers, or
+  // money received or transferred into a spending category; only your own choice can.
+  // Optional AI suggestions happen later, on request, and always need your confirmation.
+  const bank = input.bankCategory?.category
+      ? {
+          category: input.bankCategory.category,
+          confidence: input.bankCategory.confidence,
+        }
+      : undefined,
+    keyword = keywords.find(([p]) => p.test(merchant + " " + d))?.[1];
+  const byType = typeCategory(type);
+  let category: string, source: string, certainty: number;
+  if (input.category)
+    [category, source, certainty] = [input.category, "user", 1];
+  else if (rule && ruleFits(rule.category, type))
+    [category, source, certainty] = [rule.category, "rule", 1];
+  else if (byType) [category, source, certainty] = [byType, "type", 0.96];
+  else if (bank && bank.confidence >= 0.9)
+    [category, source, certainty] =
+      keyword && sameFamily(keyword, bank.category)
+        ? [keyword, "keyword", 0.96]
+        : [bank.category, "bank", bank.confidence];
+  else if (keyword) [category, source, certainty] = [keyword, "keyword", 0.96];
+  else if (bank)
+    [category, source, certainty] = [bank.category, "bank", bank.confidence];
+  else if (!spendingTypes.has(type))
+    [category, source, certainty] = ["Other", "type", 0.96];
+  else [category, source, certainty] = ["Other", "review", 0.4];
+  const confidence = Math.min(input.confidence, certainty);
   return {
     merchant: rule?.merchant ?? merchant,
     type,
     category,
     confidence,
-    classificationSource: input.category
-      ? "user"
-      : rule
-        ? "rule"
-        : known
-          ? "keyword"
-          : "review",
+    classificationSource: source,
+    bankCategory: input.bankCategory?.label ?? null,
     review: confidence < 0.7,
     reviewReason:
       confidence < 0.7
-        ? "Confirm the merchant, category, and transaction type"
+        ? source === "bank"
+          ? "The bank was unsure about this category. Confirm it."
+          : "Confirm the merchant, category, and transaction type"
         : null,
   };
 }

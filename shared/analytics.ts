@@ -11,6 +11,21 @@ export function shiftMonth(month: string, delta: number) {
   d.setUTCMonth(d.getUTCMonth() + delta);
   return iso(d).slice(0, 7);
 }
+/**
+ * Smallest previous amount a percentage change is measured against. A base under $50 is a
+ * coffee or two, and a percentage on it ("6097.7% more") is noise, not a trend.
+ */
+export const minComparisonBaseCents = 5000;
+/**
+ * Change from `previous` to `current` in basis points, or null when there is no fair base:
+ * the previous amount is under $50, or under a tenth of the current one (more than a tenfold
+ * jump, which almost always means history started part-way through that period). The cent
+ * difference is still reported separately, so nothing is hidden.
+ */
+export function changeBps(current: number, previous: number): number | null {
+  if (previous < minComparisonBaseCents || previous * 10 < current) return null;
+  return ratio(current - previous, 10000, previous);
+}
 export function detectRecurring(
   transactions: Transaction[],
   asOf: string,
@@ -248,7 +263,7 @@ export function analyze(
         amountCents: amount,
         previousCents: before,
         differenceCents: amount - before,
-        changeBps: before ? ratio(amount - before, 10000, before) : null,
+        changeBps: changeBps(amount, before),
         budgetCents: budget,
         historicalMedianCents: median(historical),
         count: rows.filter((t) => spend(t, true, includePending) > 0).length,
@@ -430,9 +445,7 @@ export function analyze(
     personalCents: personal,
     grossCents: gross,
     previousCents: previousSpend,
-    changeBps: previousSpend
-      ? ratio(personal - previousSpend, 10000, previousSpend)
-      : null,
+    changeBps: changeBps(personal, previousSpend),
     pendingCents: pending,
     budgetCents: overall,
     remainingCents: budgetRemaining,

@@ -6,9 +6,15 @@ import type { Env } from "./env";
 import * as s from "./schema";
 import { database, ledgerRows } from "./store";
 import { iso, shiftMonth, monthDays } from "../shared/analytics";
-import { total } from "../shared/ledger";
-import { cents } from "../shared/money";
-import { categories, querySchema, type FinancialQuery } from "../shared/types";
+import { moved, total } from "../shared/ledger";
+import { cents, sum } from "../shared/money";
+import {
+  categories,
+  nonSpendingCategories,
+  querySchema,
+  type FinancialQuery,
+  type Transaction,
+} from "../shared/types";
 import { WorkersAIProvider } from "./ai";
 type App = Hono<{
   Bindings: Env;
@@ -119,6 +125,21 @@ export function registerReports(app: App) {
       ).parseFinancialQuery(question, today);
     }
     query = querySchema.parse(query);
+    // Income and Transfers are never spending, so their answer is the money that moved.
+    // Income is net: an income reversal going out (a payroll clawback) reduces it.
+    const personal = query.metric === "personal",
+      amountOf = (rows: Transaction[]) =>
+        query.category === "Income"
+          ? sum(
+              rows.map(
+                (t) => (t.direction === "debit" ? -1 : 1) * moved(t, personal),
+              ),
+            )
+          : (nonSpendingCategories as readonly string[]).includes(
+                query.category ?? "",
+              )
+            ? sum(rows.map((t) => moved(t, personal)))
+            : total(rows, personal);
     const db = database(c.env.DB),
       rows = await ledgerRows(db, c.get("userId"), query.from, query.to),
       filtered = rows.filter(
@@ -144,7 +165,7 @@ export function registerReports(app: App) {
         previous + "-01",
         previousTo,
       );
-      previousCents = total(
+      previousCents = amountOf(
         before.filter(
           (t) =>
             (!query.category || t.category === query.category) &&
@@ -155,12 +176,11 @@ export function registerReports(app: App) {
             (!query.minCents || t.amountCents >= query.minCents) &&
             (!query.tag || t.tags.includes(query.tag)),
         ),
-        query.metric === "personal",
       );
     }
     return c.json({
       query,
-      totalCents: total(filtered, query.metric === "personal"),
+      totalCents: amountOf(filtered),
       previousCents,
       count: filtered.length,
       transactions: filtered.slice(0, 100),
