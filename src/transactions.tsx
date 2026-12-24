@@ -39,7 +39,7 @@ import {
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
-import { normalizeMerchant } from "../shared/ledger";
+import { normalizeMerchant, typeCategory } from "../shared/ledger";
 // Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
 const plaidPrimaries = [
   "GOVERNMENT_AND_NON_PROFIT",
@@ -402,8 +402,15 @@ function TransactionForm({
   const { bootstrap } = useApp(),
     [tab, setTab] = useState("details"),
     [mergeId, setMergeId] = useState(""),
-    [error, setError] = useState("");
-  const { register, handleSubmit, watch, setValue } = useForm<FormValues>({
+    [error, setError] = useState(""),
+    [categoryTouched, setCategoryTouched] = useState(false);
+  const {
+    register,
+    handleSubmit,
+    watch,
+    setValue,
+    formState: { dirtyFields },
+  } = useForm<FormValues>({
     defaultValues: {
       merchant: t?.merchant ?? "",
       description: t?.description ?? "",
@@ -444,7 +451,9 @@ function TransactionForm({
       amountCents: amount,
       date: data.date,
       accountId: data.accountId,
-      category: data.category,
+      // On an edit, a category the user left alone is not sent, so the row keeps where it came
+      // from (a rule, the bank, the transaction type) instead of becoming the user's choice.
+      ...(!t || dirtyFields.category ? { category: data.category } : {}),
       type: data.type,
       notes: data.notes,
       tags: data.tags
@@ -707,7 +716,9 @@ function TransactionForm({
               disabled={suggest.isPending}
               onClick={() =>
                 suggest.mutate(undefined, {
-                  onSuccess: (r) => setValue("category", r.category),
+                  onSuccess: (r) =>
+                    // Dirty, so accepting a suggestion sends the category on save.
+                    setValue("category", r.category, { shouldDirty: true }),
                 })
               }
             >
@@ -744,13 +755,31 @@ function TransactionForm({
             </label>
             <label>
               Category
-              <select aria-label="Category" {...register("category")}>
+              <select
+                aria-label="Category"
+                {...register("category", {
+                  onChange: () => setCategoryTouched(true),
+                })}
+              >
                 <CategoryOptions />
               </select>
             </label>
             <label>
               Transaction type
-              <select {...register("type")}>
+              <select
+                {...register("type", {
+                  // A new row's category follows its type (Income, Transfers, Fees & Interest)
+                  // until the user picks one themselves.
+                  onChange: (e) => {
+                    if (!t && !categoryTouched)
+                      setValue(
+                        "category",
+                        typeCategory(e.target.value as Transaction["type"]) ??
+                          "Other",
+                      );
+                  },
+                })}
+              >
                 {typeSchema.options.map((type) => (
                   <option key={type} value={type}>
                     {type.replaceAll("_", " ")}
