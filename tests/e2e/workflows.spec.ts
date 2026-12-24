@@ -40,7 +40,10 @@ test("signup, cash ledger, splits, learning, budget, CSV reconciliation, dark mo
     .getByRole("link", { name: "Transactions", exact: true })
     .click();
   await expect(page.getByText("ComEd", { exact: true })).toBeVisible();
-  await expect(page.getByText("$54.35", { exact: true })).toBeVisible();
+  // The list shows the statement amount, with the personal share under it.
+  await expect(
+    page.getByText("Your share $54.35", { exact: true }),
+  ).toBeVisible();
   await page
     .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("link", { name: "Budgets", exact: true })

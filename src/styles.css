@@ -1224,7 +1224,14 @@ main {
 .source-label {
   font-size: 9px;
   color: var(--muted);
-  text-transform: capitalize;
+}
+/* Money in reads as a gain; transfers stay neutral so they never look like spending. */
+.transaction-amount .amount-in {
+  color: var(--green);
+}
+.transaction-amount .amount-transfer {
+  color: var(--muted);
+  font-weight: 500;
 }
 .compact .transaction-row {
   grid-template-columns: minmax(0, 1fr) auto auto;

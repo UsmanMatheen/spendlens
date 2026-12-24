@@ -2,6 +2,51 @@ import { useApp, CategoryIcon, Badge } from "./components";
 import type { Transaction } from "../shared/types";
 import { money } from "../shared/money";
 
+/** Money coming in, money moving between your own accounts, or money going out. */
+export type Flow = "in" | "transfer" | "out";
+export function flow(type: Transaction["type"]): Flow {
+  if (["income", "refund", "reward", "reimbursement"].includes(type))
+    return "in";
+  if (type === "internal_transfer" || type === "credit_card_payment")
+    return "transfer";
+  return "out";
+}
+const sourceNames: Record<string, string> = {
+  csv: "CSV",
+  pdf: "PDF",
+  plaid: "Plaid",
+  manual: "Manual",
+  screenshot: "Screenshot",
+  receipt: "Receipt",
+};
+/** The amount cell: + and green for money in, neutral for transfers, plain for spending. */
+export function AmountCell({ t }: { t: Transaction }) {
+  const kind = flow(t.type),
+    total = money(t.amountCents),
+    shared = t.personalCents !== t.amountCents;
+  // Said before the amount, so "+" and colour are not the only cue.
+  const label =
+    kind === "in" ? "Money in: " : kind === "transfer" ? "Transfer: " : "";
+  return (
+    <>
+      <strong className={"amount-" + kind}>
+        {label && <span className="sr-only">{label}</span>}
+        {kind === "in" && <span aria-hidden="true">+</span>}
+        {total}
+      </strong>
+      {shared ? (
+        <small>Your share {money(t.personalCents)}</small>
+      ) : (
+        <small>
+          {["expense", "fee", "interest"].includes(t.type)
+            ? ""
+            : t.type.replaceAll("_", " ")}
+        </small>
+      )}
+    </>
+  );
+}
+
 type RowStatus = { label: string; tone: "amber" | "neutral" };
 /** The one status a row shows, most urgent first. */
 function rowStatus(t: Transaction): RowStatus | null {
@@ -31,7 +76,7 @@ export function TransactionList({
           <span>Transaction</span>
           <span>Category</span>
           <span>Source / status</span>
-          <span>My spend</span>
+          <span>Amount</span>
         </div>
       )}
       {rows.map((t) => {
@@ -84,7 +129,9 @@ export function TransactionList({
                     ...new Set(
                       t.sources?.map((s) => s.sourceType) ?? [t.sourceType],
                     ),
-                  ].join(" + ")}
+                  ]
+                    .map((s) => sourceNames[s] ?? s)
+                    .join(" + ")}
                 </span>
               )}
             </div>
@@ -92,19 +139,7 @@ export function TransactionList({
               className="transaction-amount"
               onClick={() => openTransaction(t.id)}
             >
-              <strong>
-                {t.direction === "credit" ? "−" : ""}
-                {money(t.personalCents)}
-              </strong>
-              {t.personalCents !== t.amountCents ? (
-                <small>of {money(t.amountCents)} gross</small>
-              ) : (
-                <small>
-                  {["expense", "fee", "interest", "refund"].includes(t.type)
-                    ? ""
-                    : t.type.replaceAll("_", " ")}
-                </small>
-              )}
+              <AmountCell t={t} />
             </button>
           </div>
         );
