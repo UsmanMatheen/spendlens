@@ -78,3 +78,39 @@ test("changing category or type shows the result and its effect before saving", 
       .getByText("Transfers", { exact: true }),
   ).toBeVisible();
 });
+
+test("a refund added by hand asks which purchase category it pays back", async ({
+  page,
+}) => {
+  await signUp(page, "QA Refund", "refadd");
+  await addManualAccount(page);
+  await mainNav(page, "Transactions");
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Add expense" })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Merchant", { exact: true }).fill("Shoe store");
+  await dialog.getByLabel("Statement amount ($)").fill("40");
+  await dialog.getByLabel("Transaction type").selectOption("refund");
+  await expect(
+    dialog.getByRole("heading", { name: "Add a refund" }),
+  ).toBeVisible();
+  const category = dialog.getByLabel("Category", { exact: true });
+  await expect(category).toHaveValue("");
+  await expect(
+    dialog.getByText("Which purchase category is this money back from?"),
+  ).toBeVisible();
+  // Nothing is saved until a category is chosen.
+  await dialog.getByRole("button", { name: "Add refund" }).click();
+  await expect(dialog).toBeVisible();
+  await category.selectOption("Clothing");
+  await dialog.getByRole("button", { name: "Add refund" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page
+      .locator(".transaction-row")
+      .filter({ hasText: "Shoe Store" })
+      .getByText("Clothing", { exact: true }),
+  ).toBeVisible();
+});

@@ -1445,6 +1445,12 @@ main {
   color: var(--muted);
   margin-top: 11px;
 }
+/* A short prompt under a field that still needs the person's answer. */
+.field-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--amber);
+}
 /* Says what an edit will do to a row's type before it is saved. */
 .type-change-note,
 .bulk-note {

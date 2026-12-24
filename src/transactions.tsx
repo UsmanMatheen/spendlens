@@ -442,6 +442,9 @@ export function TransactionEditor({
     </Modal>
   );
 }
+/** Refunds and reimbursements belong to the purchase category they pay back. */
+const moneyBack = (type: string) =>
+  type === "refund" || type === "reimbursement";
 const typeName = (type: string) => {
   const words = type.replaceAll("_", " ");
   return words[0].toUpperCase() + words.slice(1);
@@ -899,9 +902,24 @@ function TransactionForm({
                     if (!("error" in result)) setValue("type", result.type);
                   },
                 })}
+                required={!t && moneyBack(type)}
+                aria-describedby={
+                  !t && moneyBack(type) ? "money-back-hint" : undefined
+                }
               >
+                {/* Always there on a new row, so an empty value always has text to show. */}
+                {!t && (
+                  <option value="" disabled hidden={!moneyBack(type)}>
+                    Choose a category
+                  </option>
+                )}
                 <CategoryOptions />
               </select>
+              {!t && moneyBack(type) && (
+                <small id="money-back-hint" className="field-hint">
+                  Which purchase category is this money back from?
+                </small>
+              )}
             </label>
             <label>
               Transaction type
@@ -928,11 +946,16 @@ function TransactionForm({
                       return;
                     }
                     if (
+                      current === "" ||
                       current === "Other" ||
                       current === typeCategory(previousType.current) ||
                       !ruleFits(current, next)
                     )
-                      setValue("category", typeCategory(next) ?? "Other");
+                      // Money back sits with the purchase it came from, so the person picks it.
+                      setValue(
+                        "category",
+                        moneyBack(next) ? "" : (typeCategory(next) ?? "Other"),
+                      );
                     previousType.current = next;
                     onTypeChange?.(next);
                   },
