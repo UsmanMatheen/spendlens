@@ -130,8 +130,9 @@ const notOnDebit: readonly TxType[] = ["refund", "reimbursement"],
  * category can never say one thing while the type counts another.
  * - Choosing Income makes the type income (a reward stays a reward); Transfers makes it an
  *   own-account transfer (a card payment stays one). Other says nothing and changes no type.
- * - Choosing any other category on an income or transfer row makes it spending: an expense when
- *   money went out, a refund when it came in.
+ * - Choosing any other category on an income or transfer row is refused: it would silently
+ *   make the row spending (a salary under Groceries would be a $2,500 refund). Changing the type
+ *   to Refund or Expense together with the category is allowed.
  * - Choosing a type moves a category that no longer fits (or was Other, or the old type's own
  *   category) to the new type's own category, or Other.
  * - Money going out is never a refund or reimbursement, and money coming in is never an
@@ -161,7 +162,15 @@ export function reconcileEdit(
           ? type
           : "internal_transfer";
     else if (!fits(category, type))
-      type = row.direction === "credit" ? "refund" : "expense";
+      // Never silently turn income or a transfer into spending: a salary filed under
+      // Groceries would become a refund larger than anything bought. The type changes first.
+      return {
+        error: `${type === "income" || type === "reward" ? "Income" : "A transfer"} can't be filed under a spending category. ${
+          row.direction === "credit"
+            ? "If this is money back from a purchase, change the type to Refund first."
+            : "If this was a purchase, change the type to Expense first."
+        }`,
+      };
   }
   if (typeChanged && !categoryChanged) {
     if (

@@ -623,14 +623,46 @@ describe("category path", () => {
         { category: "Transfers" },
       ),
     ).toEqual({ type: "credit_card_payment", category: "Transfers" });
+    // A spending category never silently turns income or a transfer into spending: the type
+    // has to be changed first (Payroll under Groceries would be a $2,500 refund).
     expect(reconcileEdit(pay, { category: "Groceries" })).toEqual({
-      type: "refund",
-      category: "Groceries",
+      error:
+        "Income can't be filed under a spending category. If this is money back from a purchase, change the type to Refund first.",
     });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "reward", category: "Income" },
+        { category: "Coffee" },
+      ),
+    ).toMatchObject({ error: expect.stringMatching(/^Income can't.*Refund/) });
+    expect(
+      reconcileEdit(
+        { ...debit, type: "income", category: "Income" },
+        { category: "Coffee" },
+      ),
+    ).toMatchObject({ error: expect.stringMatching(/^Income can't.*Expense/) });
     expect(
       reconcileEdit(
         { ...debit, type: "internal_transfer", category: "Transfers" },
         { category: "Rent" },
+      ),
+    ).toEqual({
+      error:
+        "A transfer can't be filed under a spending category. If this was a purchase, change the type to Expense first.",
+    });
+    expect(
+      reconcileEdit(
+        { ...credit, type: "credit_card_payment", category: "Transfers" },
+        { category: "Amazon" },
+      ),
+    ).toMatchObject({
+      error: expect.stringMatching(/^A transfer can't.*Refund/),
+    });
+    // Changing the type explicitly, with the category, is allowed.
+    expect(
+      reconcileEdit(
+        { ...debit, type: "internal_transfer", category: "Transfers" },
+        { type: "expense", category: "Rent" },
       ),
     ).toEqual({ type: "expense", category: "Rent" });
     expect(

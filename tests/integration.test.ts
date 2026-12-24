@@ -294,11 +294,18 @@ describe("real SQLite ledger integration", () => {
       category: "Income",
     });
     expect(await spending()).toBe(550);
-    // Payroll filed as Groceries becomes money back in Groceries, not income in Groceries.
-    expect((await edit(pay.id, { category: "Groceries" })).body).toMatchObject({
-      type: "refund",
-      category: "Groceries",
+    // Payroll filed as Groceries is refused, not turned into a $2,500 refund.
+    const salary = await edit(pay.id, { category: "Groceries" });
+    expect(salary.status).toBe(400);
+    expect(salary.body.error).toMatch(/change the type to Refund first/);
+    expect(await ownTransaction(db, "u", pay.id)).toMatchObject({
+      type: "income",
+      category: "Income",
     });
+    // An explicit type change with the category is allowed.
+    expect(
+      (await edit(pay.id, { type: "refund", category: "Groceries" })).body,
+    ).toMatchObject({ type: "refund", category: "Groceries" });
     // A purchase marked as a transfer moves to Transfers instead of keeping Coffee.
     expect(
       (await edit(coffee.id, { type: "internal_transfer", category: "Coffee" }))

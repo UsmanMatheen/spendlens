@@ -165,12 +165,10 @@ test.fixme("a purchase changed to income still reads as money going out", async 
   await expect(amount).not.toContainText("+");
 });
 
-// Confusing (release QA 2026-12-24, batch 4): filing a salary under a spending category
-// turns it into a refund larger than anything bought, so "My actual spend" goes negative
-// (-$2,417.90), budget remaining exceeds the plan and the donut centre is negative.
-// Needs a product decision; proposed: block or confirm a refund larger than the
-// category's purchases, and never show negative total spending.
-test.fixme("filing a salary under a spending category never makes spending negative", async ({
+// Filing a salary under a spending category is refused (it would otherwise become a refund
+// larger than anything bought and turn spending negative). The user is told to change the
+// type to Refund first; spending stays the purchases only.
+test("filing a salary under a spending category is refused and spending stays positive", async ({
   page,
 }) => {
   await signUp(page, "QA Negative", "neg");
@@ -188,16 +186,16 @@ test.fixme("filing a salary under a spending category never makes spending negat
     .getByLabel("Category", { exact: true })
     .selectOption("Groceries");
   const save = dialog.getByRole("button", { name: /Save & confirm/ });
+  // Either the form blocks Save, or the server refuses it with a reason.
   if (await save.isEnabled()) await save.click();
-  if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  await expect(
+    dialog.getByText(/can.t be filed under a spending category/).first(),
+  ).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await mainNav(page, "Overview");
-  // Let the overview load the edited ledger before checking the sign.
-  await page.waitForLoadState("networkidle");
-  await expect(page.locator(".metric.featured>strong")).toHaveText(/\$/);
-  await page.waitForTimeout(1000);
-  expect(
-    await page.locator(".metric.featured>strong").textContent(),
-  ).not.toMatch(/^[-−]/);
+  await expect(page.locator(".metric.featured>strong")).toHaveText("$82.10");
 });
 
 test("a card autopay is a transfer while bill autopays stay spending", async ({
