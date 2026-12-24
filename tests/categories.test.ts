@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { testDatabase } from "./d1";
 import { database, ingest } from "../worker/store";
 import * as s from "../worker/schema";
@@ -138,5 +139,76 @@ describe("Income and Transfers outside spending", () => {
     ).rejects.toThrow("AI_INVALID_OUTPUT");
     expect(prompt).not.toContain("Income");
     expect(prompt).not.toContain("Transfers");
+  });
+});
+describe("income_transfers_categories migration", () => {
+  it("refiles old non-spending rows by type and leaves your choices and rules alone", async () => {
+    const db = database(fixture.binding);
+    const base = {
+      userId: "u",
+      accountId: "checking",
+      date: "2026-11-01",
+      postedDate: null,
+      description: "x",
+      merchant: "x",
+      amountCents: 100,
+      personalCents: 100,
+      currency: "USD",
+      direction: "credit" as const,
+      confidence: 1,
+      sourceType: "csv" as const,
+      tags: [],
+      split: { mode: "mine" as const },
+      createdAt: "",
+      updatedAt: "",
+    };
+    const old = [
+      ["pay", "income", "Other", "keyword"],
+      ["comcast", "income", "Internet", "keyword"],
+      ["cash", "reward", "Other", "keyword"],
+      ["card", "credit_card_payment", "Other", "keyword"],
+      ["save", "internal_transfer", "Other", "bank"],
+      ["mine", "income", "Other", "user"],
+      ["ruled", "income", "Gifts", "rule"],
+      ["refund", "refund", "Amazon", "keyword"],
+      ["bare", "refund", "Other", "keyword"],
+      ["fee", "fee", "Fees & Interest", "keyword"],
+      ["food", "expense", "Other", "review"],
+      ["demo:2026-11:23:CARD", "credit_card_payment", "Other", "user"],
+    ] as const;
+    await db.insert(s.transactions).values(
+      old.map(([id, type, category, classificationSource]) => ({
+        ...base,
+        id,
+        sourceId: id,
+        sourceType: id.startsWith("demo:") ? ("manual" as const) : base.sourceType,
+        type,
+        category,
+        classificationSource,
+      })),
+    );
+    fixture.sqlite.exec(
+      readFileSync("migrations/0002_income_transfers_categories.sql", "utf8"),
+    );
+    const after = Object.fromEntries(
+      (await db.select().from(s.transactions)).map((t) => [
+        t.id,
+        t.category + "/" + t.classificationSource,
+      ]),
+    );
+    expect(after).toEqual({
+      pay: "Income/type",
+      comcast: "Income/type",
+      cash: "Income/type",
+      card: "Transfers/type",
+      save: "Transfers/type",
+      mine: "Other/user",
+      ruled: "Gifts/rule",
+      refund: "Amazon/keyword",
+      bare: "Other/type",
+      fee: "Fees & Interest/type",
+      food: "Other/review",
+      "demo:2026-11:23:CARD": "Transfers/user",
+    });
   });
 });
