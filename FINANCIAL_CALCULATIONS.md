@@ -38,7 +38,7 @@ Cross-source matching requires the same owned account, currency, amount, directi
 
 ## Periods and comparisons
 
-The selected current month is labeled through its elapsed UTC date. Current month-to-date compares with the previous month's same ordinal days, capped at the shorter month's last day. February and leap years are supported. Prior completed months use their complete calendar span. Monthly trend charts label the current month as partial; missing history is not evidence of a complete zero-spend month.
+The selected current month is labeled through its elapsed UTC date. Current month-to-date compares with the previous month's same ordinal days, capped at the shorter month's last day. February and leap years are supported. A percentage change (`changeBps`, overall and per category) is given only against a fair base: it is null when the previous amount is under $50 or under a tenth of the current amount (a more-than-tenfold jump almost always means history began part-way through that period). The cent difference and previous amount are still shown; the screens say there is not enough history to compare. Prior completed months use their complete calendar span. Monthly trend charts label the current month as partial; missing history is not evidence of a complete zero-spend month.
 
 Weeks follow the user's Monday/Sunday preference. Weekly comparisons use the same ordinal date ranges in the prior month. No-spend days count elapsed dates without a positive personal expense, optionally excluding fixed/recurring categories. Refund-only days do not become spending days.
 

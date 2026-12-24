@@ -9,7 +9,7 @@ import {
   ruleFits,
   reconcileEdit,
 } from "../shared/ledger";
-import { analyze, detectRecurring } from "../shared/analytics";
+import { analyze, changeBps, detectRecurring } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
 import {
   fromPlaid,
@@ -227,6 +227,38 @@ describe("analytics grounded in observed transactions", () => {
     expect(a.personalCents).toBe(10000);
     expect(a.pendingCents).toBe(10000);
     expect(a.discretionaryCents).toBe(90000);
+  });
+  it("gives no percentage change when last month's base is too small to compare", () => {
+    expect(changeBps(10000, 5000)).toBe(10000);
+    expect(changeBps(4000, 6000)).toBe(-3333);
+    // A $6 month is not a base: no "6097.7% more".
+    expect(changeBps(37185, 600)).toBe(null);
+    expect(changeBps(1000, 4999)).toBe(null);
+    expect(changeBps(1000, 0)).toBe(null);
+    // Above $50 but under a tenth of this month (history that started mid-month).
+    expect(changeBps(600000, 5900)).toBe(null);
+    expect(changeBps(59000, 5900)).toBe(90000);
+    const a = analyze(
+      [
+        tx({ personalCents: 37185, amountCents: 37185 }),
+        tx({
+          id: "p",
+          date: "2026-08-10",
+          personalCents: 600,
+          amountCents: 600,
+        }),
+      ],
+      [budget],
+      "2026-09",
+      "2026-09-23",
+    );
+    expect(a.previousCents).toBe(600);
+    expect(a.changeBps).toBe(null);
+    expect(a.categories[0]).toMatchObject({
+      category: "Groceries",
+      previousCents: 600,
+      changeBps: null,
+    });
   });
   it("leaves income and transfers out of every spending figure", () => {
     const spendingOnly = [
