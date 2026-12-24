@@ -53,6 +53,28 @@ test("an uncertain import lands in the review inbox and leaves it once confirmed
   await expect(page.getByText(/transactions? need review/)).toHaveCount(0);
 });
 
+test("confirming a review row without changing anything clears it", async ({
+  page,
+}) => {
+  const d = today();
+  await signUpAndImport(page, `${d},ZQX TRADING 4471,27.54\n`);
+  await mainNav(page, "Review inbox");
+  await page.getByRole("button", { name: /^Zqx Trading/i }).click();
+  const dialog = page.getByRole("dialog");
+  // Other is the right answer here: save as is.
+  await expect(dialog.getByLabel("Category", { exact: true })).toHaveValue(
+    "Other",
+  );
+  await dialog.getByRole("button", { name: /Save & confirm/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "All caught up. A clearer picture." }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Review inbox", exact: true }),
+  ).not.toHaveAttribute("aria-describedby", "review-count");
+});
+
 test("list search, its empty state, and the header search palette", async ({
   page,
 }) => {

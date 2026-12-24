@@ -249,7 +249,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
               disabled={bulk.isPending}
               onClick={() =>
                 bulk.mutate(
-                  { category: bulkCategory, learn: true },
+                  { category: bulkCategory, learn: true, review: false },
                   { onSuccess: () => setSelected(new Set()) },
                 )
               }
@@ -463,6 +463,8 @@ function TransactionForm({
         : {}),
       excluded: data.excluded,
       recurring: data.recurring,
+      // "Save & confirm" on a row in review is the confirmation, even when nothing else changed.
+      ...(t?.review ? { review: false } : {}),
       ...(data.refundPurchaseId
         ? { refundPurchaseId: data.refundPurchaseId }
         : {}),
