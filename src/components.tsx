@@ -207,6 +207,16 @@ export type BudgetStatus = {
   label: string;
   tone: "green" | "amber" | "red";
 };
+/** How each classification source is named to people, everywhere in the app. */
+export const sourceLabels: Record<string, string> = {
+  user: "Your choice",
+  rule: "Your learned rule",
+  bank: "Bank category",
+  keyword: "SpendLens keywords",
+  embedding: "AI (similar merchants)",
+  ai: "AI suggestion",
+  review: "Needs your review",
+};
 /** Where spending stands against a limit: within it, exactly at it ($0 left), or over it. */
 export function budgetStatus(spent: number, max: number): BudgetStatus {
   if (spent > max) return { key: "over", label: "Over budget", tone: "red" };

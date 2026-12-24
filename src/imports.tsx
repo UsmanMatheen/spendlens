@@ -22,11 +22,12 @@ import {
   Empty,
   Modal,
   Confirm,
+  sourceLabels,
 } from "./components";
 import { ConnectButton } from "./accounts";
 import { parseCSV, parseStatementText, sha256 } from "../shared/imports";
 import { money, cents } from "../shared/money";
-import type { TransactionInput } from "../shared/types";
+import { categories, type TransactionInput } from "../shared/types";
 interface ImportReport {
   detected: number;
   matched: number;
@@ -53,10 +54,18 @@ interface ImportRecord {
   createdAt: string;
   rows?: TransactionInput[];
 }
+/** A preview row: `prediction` is what commit would choose; `category` is only the person's own pick. */
+type PreviewRow = TransactionInput & {
+  prediction?: {
+    category: string;
+    classificationSource: string;
+    type: string;
+  };
+};
 interface Preview {
   id: string;
   duplicateFile: boolean;
-  rows: TransactionInput[];
+  rows: PreviewRow[];
   report: ImportReport;
   status?: string;
 }
@@ -554,6 +563,7 @@ export default function Imports() {
                   <tr>
                     <th scope="col">Date</th>
                     <th scope="col">Description</th>
+                    <th scope="col">Category</th>
                     <th scope="col">Amount ($)</th>
                     <th scope="col">Direction</th>
                   </tr>
@@ -593,6 +603,50 @@ export default function Imports() {
                             })
                           }
                         />
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Row ${i + 1} category`}
+                          aria-describedby={`row-${i}-category-source`}
+                          value={
+                            r.category ?? r.prediction?.category ?? "Other"
+                          }
+                          onChange={(e) =>
+                            setPreview({
+                              ...preview,
+                              rows: preview.rows.map((row, j) =>
+                                // Only an explicit pick becomes row.category (saved as the user's choice).
+                                j === i
+                                  ? {
+                                      ...row,
+                                      category: e.target
+                                        .value as TransactionInput["category"],
+                                    }
+                                  : row,
+                              ),
+                            })
+                          }
+                        >
+                          {categories.map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                        <small
+                          id={`row-${i}-category-source`}
+                          className={
+                            "category-source" +
+                            (!r.category &&
+                            r.prediction?.classificationSource === "review"
+                              ? " review"
+                              : "")
+                          }
+                        >
+                          {r.category
+                            ? sourceLabels.user
+                            : (sourceLabels[
+                                r.prediction?.classificationSource ?? "review"
+                              ] ?? r.prediction?.classificationSource)}
+                        </small>
                       </td>
                       <td>
                         <input

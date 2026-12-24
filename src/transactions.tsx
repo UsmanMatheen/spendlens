@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { api, useData, useAction, send, type TransactionPage } from "./api";
 import {
+  sourceLabels,
   useApp,
   Modal,
   Card,
@@ -39,15 +40,6 @@ import {
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
 import { normalizeMerchant } from "../shared/ledger";
-const sourceLabels: Record<string, string> = {
-  user: "Your choice",
-  rule: "Your learned rule",
-  bank: "Bank category",
-  keyword: "SpendLens keywords",
-  embedding: "AI (similar merchants)",
-  ai: "AI suggestion",
-  review: "Needs your review",
-};
 // Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
 const plaidPrimaries = [
   "GOVERNMENT_AND_NON_PROFIT",
