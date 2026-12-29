@@ -108,17 +108,17 @@ export function Budgets() {
       <div className="metrics-grid three">
         <Metric
           featured
-          label="YOUR MONTHLY PLAN"
+          label="Your monthly plan"
           value={money(data.budgetCents)}
           detail="Personal spending · after splits"
         />
         <Metric
-          label="ROOM REMAINING"
+          label="Room remaining"
           value={money(data.remainingCents)}
           detail={`${money(data.obligationsCents)} reserved for expected bills`}
         />
         <Metric
-          label="CURRENT OUTLOOK"
+          label="Current outlook"
           value={data.budgetState}
           detail="Based on projected spend and obligations"
         />
@@ -582,18 +582,18 @@ export function Insights() {
       )}
       <div className="metrics-grid three">
         <Metric
-          label="NO-SPEND DAYS"
+          label="No-spend days"
           value={String(d.noSpendDays)}
           detail={`Out of ${d.elapsed} elapsed days`}
           icon={CalendarDays}
         />
         <Metric
-          label="FEES & INTEREST"
+          label="Fees & interest"
           value={money(d.feesCents)}
           detail="A clear view of avoidable costs"
         />
         <Metric
-          label="SHARED WITH OTHERS"
+          label="Shared with others"
           value={money(d.sharedCents)}
           detail="Kept out of your personal spending"
           icon={Users}
@@ -827,18 +827,18 @@ export function Recurring() {
       <div className="metrics-grid three">
         <Metric
           featured
-          label="MONTHLY RECURRING"
+          label="Monthly recurring"
           value={money(monthly)}
           detail="Normalized personal cost"
           icon={Repeat}
         />
         <Metric
-          label="ANNUALIZED COST"
+          label="Annualized cost"
           value={money(monthly * 12)}
           detail="At the current recurring amounts"
         />
         <Metric
-          label="STILL EXPECTED THIS MONTH"
+          label="Still expected this month"
           value={money(d.obligationsCents)}
           detail={`${d.upcoming.length} upcoming payments`}
           icon={CalendarDays}
@@ -934,17 +934,17 @@ export function Reports() {
       <div className="metrics-grid">
         <Metric
           featured
-          label="MY ACTUAL SPENDING"
+          label="My actual spending"
           value={money(d.personalCents)}
           detail="After shared expenses and refunds"
         />
         <Metric
-          label="GROSS STATEMENT SPEND"
+          label="Gross statement spend"
           value={money(d.grossCents)}
           detail="Posted spending net of refunds"
         />
         <Metric
-          label="BUDGET OUTCOME"
+          label="Budget outcome"
           // Without a budget there is nothing to come out ahead or behind of: show what was spent.
           value={
             d.budgetCents ? money(d.remainingCents) : money(d.personalCents)
@@ -952,7 +952,7 @@ export function Reports() {
           detail={d.budgetCents ? d.budgetState : "Spent · No budget set"}
         />
         <Metric
-          label="NO-SPEND DAYS"
+          label="No-spend days"
           value={String(d.noSpendDays)}
           detail={`${d.elapsed} days in this report`}
         />
@@ -1174,17 +1174,17 @@ export function Shared() {
       <div className="metrics-grid three">
         <Metric
           featured
-          label="OWED TO YOU"
+          label="Owed to you"
           value={money(owed)}
           detail="Outstanding participant shares"
         />
         <Metric
-          label="YOU OWE"
+          label="You owe"
           value={money(owe)}
           detail="Outstanding amounts to settle"
         />
         <Metric
-          label="SETTLED"
+          label="Settled"
           value={money(
             sum(
               data.data?.participants

@@ -853,18 +853,19 @@ main {
   background: var(--green-light);
   border-color: var(--line);
 }
+/* Metric cards: a quiet label, one primary number, one muted line of context. */
 .metric-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: var(--text-xs);
-  font-weight: 650;
-  letter-spacing: 1.2px;
+  font-size: var(--text-sm);
+  font-weight: 500;
   gap: var(--space-2);
   color: var(--muted);
 }
 .metric-label svg {
-  opacity: 0.75;
+  flex-shrink: 0;
+  opacity: 0.6;
 }
 .metric.featured .metric-label {
   color: var(--green);
@@ -875,9 +876,10 @@ main {
   font-size: var(--text-2xl);
   font-weight: 600;
   letter-spacing: -1.2px;
-  margin: var(--space-4) 0 var(--space-3);
+  margin: var(--space-3) 0 var(--space-2);
   line-height: 1.2;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .metric.featured > strong {
   color: var(--green-dark);
@@ -982,7 +984,7 @@ main {
 }
 .donut-center small {
   font-size: var(--text-xs);
-  letter-spacing: 1px;
+  
   color: var(--muted);
 }
 .donut-center strong {
@@ -2982,7 +2984,6 @@ main {
   }
   .metric-label {
     font-size: var(--text-xs);
-    letter-spacing: 0.8px;
   }
   .metric-detail {
     font-size: var(--text-xs);
@@ -3649,7 +3650,6 @@ main {
   }
   .metric-label {
     font-size: var(--text-xs);
-    letter-spacing: 0.8px;
   }
   .metric-label svg {
     width: 14px;

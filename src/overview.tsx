@@ -100,7 +100,7 @@ export default function Overview() {
       <div className="metrics-grid">
         <Metric
           featured
-          label="MY ACTUAL SPEND"
+          label="My actual spend"
           value={money(a.personalCents)}
           change={a.changeBps}
           detail={
@@ -110,7 +110,7 @@ export default function Overview() {
           }
         />
         <Metric
-          label="BUDGET REMAINING"
+          label="Budget remaining"
           value={a.budgetCents ? money(a.remainingCents) : "Set your budget"}
           detail={
             a.budgetCents
@@ -120,14 +120,14 @@ export default function Overview() {
           icon={Wallet}
         />
         <Metric
-          label="PROJECTED MONTH END"
+          label="Projected month end"
           value={money(a.projectionLowCents)}
-          detail={`to ${money(a.projectionHighCents)} · ${a.forecastConfidence.toLowerCase()} confidence`}
+          detail={`Up to ${money(a.projectionHighCents)} · ${a.forecastConfidence.toLowerCase()} confidence`}
           icon={TrendingUp}
         />
         <Metric
-          label="DAYS TO MAKE COUNT"
-          value={String(a.daysRemaining).padStart(2, "0")}
+          label="Days left this month"
+          value={String(a.daysRemaining)}
           detail={`${money(a.obligationsCents)} in expected bills`}
           icon={CalendarDays}
         />
@@ -164,11 +164,6 @@ export default function Overview() {
                   <i style={{ background: "var(--chart-compare)" }} />
                   Last month, same days
                 </span>
-                <strong>
-                  {a.changeBps !== null
-                    ? `${Math.abs(a.changeBps / 100).toFixed(1)}% ${a.changeBps <= 0 ? "less" : "more"} spent`
-                    : "Not enough history to compare"}
-                </strong>
               </div>
               <div
                 className="trend-chart"
@@ -321,7 +316,7 @@ export default function Overview() {
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="donut-center">
-                  <small>MY SPENDING</small>
+                  <small>My spending</small>
                   <strong>{money(a.personalCents)}</strong>
                 </div>
               </div>
@@ -381,10 +376,7 @@ export default function Overview() {
                           : `Room for up to ${r.count}`}{" "}
                         {r.category.toLowerCase()}
                       </h3>
-                      <p>
-                        Typically {money(r.typicalCents)} · Based on your
-                        history
-                      </p>
+                      <p>Typically {money(r.typicalCents)}</p>
                     </div>
                     <ArrowUpRight size={19} />
                   </button>
