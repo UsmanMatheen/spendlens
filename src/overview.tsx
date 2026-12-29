@@ -35,19 +35,12 @@ import {
   Badge,
   useApp,
   axisMoney,
+  chartColors,
+  chartTick,
 } from "./components";
 import { money } from "../shared/money";
 import type { Analytics } from "../shared/analytics";
 import { TransactionList } from "./transaction-list";
-export const chartColors = [
-  "#315d4e",
-  "#759885",
-  "#b7c9a7",
-  "#daa97c",
-  "#bab2cd",
-  "#8daeb7",
-  "#d2c799",
-];
 export function useAnalytics() {
   const { month, account, includePending } = useApp();
   return useData<
@@ -164,7 +157,7 @@ export default function Overview() {
                   This month
                 </span>
                 <span>
-                  <i style={{ background: "#b8bdb8" }} />
+                  <i style={{ background: "var(--chart-compare)" }} />
                   Last month, same days
                 </span>
                 <strong>
@@ -194,12 +187,12 @@ export default function Overview() {
                       >
                         <stop
                           offset="0%"
-                          stopColor="#668b76"
+                          stopColor="var(--chart-fill)"
                           stopOpacity={0.25}
                         />
                         <stop
                           offset="100%"
-                          stopColor="#668b76"
+                          stopColor="var(--chart-fill)"
                           stopOpacity={0}
                         />
                       </linearGradient>
@@ -213,7 +206,7 @@ export default function Overview() {
                       dataKey="day"
                       tickLine={false}
                       axisLine={false}
-                      tick={{ fill: "var(--muted)", fontSize: 11 }}
+                      tick={chartTick}
                       interval={5}
                       tickFormatter={(v) =>
                         `${new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "short" })} ${v}`
@@ -222,7 +215,7 @@ export default function Overview() {
                     <YAxis
                       tickLine={false}
                       axisLine={false}
-                      tick={{ fill: "var(--muted)", fontSize: 11 }}
+                      tick={chartTick}
                       tickFormatter={(v) => axisMoney(Number(v))}
                       domain={[0, "auto"]}
                     />
@@ -248,7 +241,7 @@ export default function Overview() {
                       dataKey="previousShown"
                       name="Previous period"
                       isAnimationActive={false}
-                      stroke="#a9b2a8"
+                      stroke="var(--chart-compare)"
                       strokeDasharray="5 5"
                       strokeWidth={2}
                       fill="transparent"

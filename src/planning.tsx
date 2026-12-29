@@ -40,8 +40,10 @@ import {
   Confirm,
   budgetStatus,
   axisMoney,
+  chartColors,
+  chartTick,
 } from "./components";
-import { useAnalytics, chartColors } from "./overview";
+import { useAnalytics } from "./overview";
 import {
   spendingCategories,
   type FinancialQuery,
@@ -969,13 +971,13 @@ export function Reports() {
                 <XAxis
                   dataKey="week"
                   tickFormatter={(v) => v.slice(5)}
-                  tick={{ fill: "var(--muted)", fontSize: 11 }}
+                  tick={chartTick}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
                   tickFormatter={(v) => axisMoney(v)}
-                  tick={{ fill: "var(--muted)", fontSize: 11 }}
+                  tick={chartTick}
                   axisLine={false}
                   tickLine={false}
                 />
@@ -1022,12 +1024,12 @@ export function Reports() {
               <CartesianGrid vertical={false} stroke="var(--line)" />
               <XAxis
                 dataKey="month"
-                tick={{ fill: "var(--muted)", fontSize: 11 }}
+                tick={chartTick}
                 tickFormatter={(v) => v.slice(5)}
               />
               <YAxis
                 tickFormatter={(v) => axisMoney(v)}
-                tick={{ fill: "var(--muted)", fontSize: 11 }}
+                tick={chartTick}
               />
               <Tooltip formatter={(v) => money(Number(v))} />
               <Bar

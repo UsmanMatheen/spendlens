@@ -246,6 +246,10 @@ export function Metric({
     </div>
   );
 }
+/** The categorical chart palette, as theme tokens from styles.css. */
+export const chartColors = [1, 2, 3, 4, 5, 6, 7].map((n) => `var(--chart-${n})`);
+/** Axis tick text for every chart: muted, and never below the 12px type floor. */
+export const chartTick = { fill: "var(--muted)", fontSize: 12 };
 /** Chart axis money: whole dollars with a real minus sign before the $ ("−$130", not "$-130"). */
 export const axisMoney = (cents: number) =>
   (cents < 0 ? "−" : "") +
