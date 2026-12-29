@@ -174,6 +174,163 @@ describe("real SQLite ledger integration", () => {
     expect(row.removed).toBe(false);
     expect(row.review).toBe(true);
   });
+  it("pins the category as the user's only when category, merchant or type changes", async () => {
+    const db = database(env.DB),
+      row = await ingest(db, "u", input({ description: "Mystery Vendor" }));
+    const before = await ownTransaction(db, "u", row.id);
+    expect(before).toMatchObject({
+      classificationSource: "review",
+      review: true,
+    });
+    // The edit form sends every field; unchanged values are not a new choice.
+    await req("/transactions/" + row.id, "PATCH", {
+      notes: "Team lunch",
+      tags: ["work"],
+      split: { mode: "equal", count: 2 },
+      category: before.category,
+      merchant: before.merchant,
+      type: before.type,
+    });
+    expect(await ownTransaction(db, "u", row.id)).toMatchObject({
+      notes: "Team lunch",
+      personalCents: 3766,
+      classificationSource: "review",
+      confidence: before.confidence,
+      review: true,
+    });
+    await req("/transactions/" + row.id, "PATCH", { review: false });
+    expect(await ownTransaction(db, "u", row.id)).toMatchObject({
+      classificationSource: "review",
+      review: false,
+    });
+    for (const change of [
+      { category: "Restaurants" },
+      { merchant: "Mystery Cafe" },
+      { type: "fee" },
+    ]) {
+      const other = await ingest(
+        db,
+        "u",
+        input({
+          description: "Mystery Vendor",
+          sourceId: JSON.stringify(change),
+        }),
+      );
+      await req("/transactions/" + other.id, "PATCH", change);
+      expect(await ownTransaction(db, "u", other.id)).toMatchObject({
+        classificationSource: "user",
+        confidence: 1,
+        review: false,
+      });
+    }
+  });
+  it("moves the category with a type change only when it was Other or the old type's category", async () => {
+    const db = database(env.DB),
+      add = (description: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description, sourceId: description, ...extra }),
+        );
+    const other = await add("Mystery Vendor"),
+      meat = await add("Fresh Meat Factory"),
+      pay = await add("Acme Payroll", { type: "income", direction: "credit" }),
+      chosen = await add("Acme Bonus", { type: "income", direction: "credit" });
+    expect((await ownTransaction(db, "u", pay.id)).category).toBe("Income");
+    const edit = async (id: string, body: Record<string, unknown>) =>
+      (await (await req("/transactions/" + id, "PATCH", body)).json()) as {
+        category: string;
+      };
+    // The edit form sends the unchanged category along with the new type.
+    expect(
+      (await edit(other.id, { type: "internal_transfer", category: "Other" }))
+        .category,
+    ).toBe("Transfers");
+    // A merchant category that still fits the new type stays.
+    expect((await edit(meat.id, { type: "fee" })).category).toBe(
+      "Meat & Seafood",
+    );
+    expect((await edit(pay.id, { type: "refund" })).category).toBe("Other");
+    expect(
+      (await edit(chosen.id, { type: "refund", category: "Gifts" })).category,
+    ).toBe("Gifts");
+  });
+  it("keeps category and type coherent on edit, so totals follow what the row says", async () => {
+    const db = database(env.DB),
+      add = (description: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description, sourceId: description, ...extra }),
+        );
+    const food = await add("WHOLE FOODS MKT 77", { amountCents: 8210 }),
+      coffee = await add("STARBUCKS STORE 1001", { amountCents: 550 }),
+      pay = await add("PAYROLL ACME", {
+        amountCents: 250000,
+        type: "income",
+        direction: "credit",
+      });
+    const edit = async (id: string, body: Record<string, unknown>) => {
+      const res = await req("/transactions/" + id, "PATCH", body);
+      return {
+        status: res.status,
+        body: (await res.json()) as {
+          type: string;
+          category: string;
+          error?: string;
+        },
+      };
+    };
+    const spending = async () =>
+      total(
+        (await db.select().from(s.transactions)).map((t) => ({
+          ...t,
+        })),
+      );
+    expect(await spending()).toBe(8760);
+    // An expense filed as Income leaves spending (QA: "Where the month went: Income").
+    expect((await edit(food.id, { category: "Income" })).body).toMatchObject({
+      type: "income",
+      category: "Income",
+    });
+    expect(await spending()).toBe(550);
+    // Payroll filed as Groceries is refused, not turned into a $2,500 refund.
+    const salary = await edit(pay.id, { category: "Groceries" });
+    expect(salary.status).toBe(400);
+    expect(salary.body.error).toMatch(/change the type to Refund first/);
+    expect(await ownTransaction(db, "u", pay.id)).toMatchObject({
+      type: "income",
+      category: "Income",
+    });
+    // An explicit type change with the category is allowed.
+    expect(
+      (await edit(pay.id, { type: "refund", category: "Groceries" })).body,
+    ).toMatchObject({ type: "refund", category: "Groceries" });
+    // A purchase marked as a transfer moves to Transfers instead of keeping Coffee.
+    expect(
+      (await edit(coffee.id, { type: "internal_transfer", category: "Coffee" }))
+        .body,
+    ).toMatchObject({ type: "internal_transfer", category: "Transfers" });
+    // Contradictions and impossible directions are refused with a reason, and change nothing.
+    const refused = await edit(coffee.id, {
+      type: "expense",
+      category: "Income",
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/Income doesn't go with/);
+    expect((await edit(pay.id, { type: "expense" })).status).toBe(400);
+    const back = await edit(coffee.id, { type: "refund" });
+    expect(back.status).toBe(400);
+    expect(back.body.error).toMatch(/money going out/);
+    // Bulk edits check every row first.
+    const other = await add("PATEL BROS 1234", { amountCents: 1000 });
+    const bulk = await req("/transactions/bulk", "POST", {
+      ids: [other.id, coffee.id],
+      changes: { type: "refund" },
+    });
+    expect(bulk.status).toBe(400);
+    expect((await ownTransaction(db, "u", other.id)).type).toBe("expense");
+  });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);
     const first = await ingest(
@@ -203,6 +360,123 @@ describe("real SQLite ledger integration", () => {
       "rule",
     );
     expect((await ownTransaction(db, "u", first.id)).personalCents).toBe(1883);
+  });
+  it("refiles past rows only across the matching side of spending and income or transfers", async () => {
+    const db = database(env.DB),
+      acme = (sourceId: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description: "ACME CORP", sourceId, ...extra }),
+        );
+    const purchase = await acme("buy"),
+      refund = await acme("back", { type: "refund", direction: "credit" }),
+      pay = await acme("pay", { type: "income", direction: "credit" }),
+      move = await acme("move", { type: "internal_transfer" });
+    const count = async (category: string) =>
+      (
+        (await (
+          await req(
+            "/rules/preview?merchant=Acme%20Corp&category=" +
+              encodeURIComponent(category),
+          )
+        ).json()) as { count: number }
+      ).count;
+    // A spending rule moves the purchase and its refund, never income or transfers.
+    expect(await count("Gifts")).toBe(2);
+    // An income or transfers rule moves only income and transfer rows.
+    expect(await count("Income")).toBe(2);
+    expect(await count("Transfers")).toBe(2);
+    const edited = await acme("edit");
+    await req("/transactions/" + edited.id, "PATCH", {
+      category: "Gifts",
+      learn: true,
+      applyToPast: true,
+    });
+    const category = async (id: string) =>
+      (await ownTransaction(db, "u", id)).category;
+    expect(await category(purchase.id)).toBe("Gifts");
+    expect(await category(refund.id)).toBe("Gifts");
+    expect(await category(pay.id)).toBe("Income");
+    expect(await category(move.id)).toBe("Transfers");
+  });
+  it("previews and applies a merchant rule to past rows without touching user choices or other users", async () => {
+    const db = database(env.DB),
+      meat = (sourceId: string, extra: Record<string, unknown> = {}) =>
+        ingest(
+          db,
+          "u",
+          input({ description: "FRESH MEAT FACTORY 4411", sourceId, ...extra }),
+        );
+    const edited = await meat("m1"),
+      past = await meat("m2", { date: "2026-08-02" }),
+      chosen = await meat("m3", { date: "2026-08-09" }),
+      removed = await meat("m4", { date: "2026-07-01" }),
+      other = await ingest(
+        db,
+        "u",
+        input({ description: "Corner Bakery", sourceId: "o1" }),
+      ),
+      foreign = await ingest(
+        db,
+        "v",
+        input({
+          accountId: "b",
+          description: "FRESH MEAT FACTORY 4411",
+          sourceId: "f1",
+        }),
+      );
+    await req("/transactions/" + chosen.id, "PATCH", { category: "Gifts" });
+    await removePlaidRows(db, "u", ["m4"]);
+    const preview = async () =>
+      (await (
+        await req(
+          "/rules/preview?merchant=" +
+            encodeURIComponent("Fresh Meat Factory") +
+            "&category=" +
+            encodeURIComponent("Groceries"),
+        )
+      ).json()) as { count: number; pattern: string };
+    // The row being edited, the past row; not the user's own choice, the removed row or other merchants.
+    expect(await preview()).toEqual({
+      pattern: "fresh meat factory",
+      count: 2,
+    });
+    expect(
+      (
+        await req("/transactions/" + edited.id, "PATCH", {
+          applyToPast: true,
+        })
+      ).status,
+    ).toBe(400);
+    const response = await req("/transactions/" + edited.id, "PATCH", {
+      category: "Groceries",
+      learn: true,
+      applyToPast: true,
+    });
+    expect(response.status).toBe(200);
+    expect(
+      ((await response.json()) as { appliedToPast: number }).appliedToPast,
+    ).toBe(1);
+    const row = (id: string, uid = "u") => ownTransaction(db, uid, id);
+    expect(await row(past.id)).toMatchObject({
+      category: "Groceries",
+      classificationSource: "rule",
+      confidence: 1,
+      review: false,
+    });
+    expect((await row(edited.id)).classificationSource).toBe("user");
+    expect((await row(chosen.id)).category).toBe("Gifts");
+    expect((await row(removed.id)).category).not.toBe("Groceries");
+    expect((await row(other.id)).category).not.toBe("Groceries");
+    expect((await row(foreign.id, "v")).category).not.toBe("Groceries");
+    expect((await preview()).count).toBe(0);
+    const audit = await db
+      .select()
+      .from(s.audit)
+      .where(eq(s.audit.action, "rule.applied"));
+    expect(audit).toHaveLength(1);
+    expect(audit[0].userId).toBe("u");
   });
   it("links proportional refunds and rejects excess refund totals", async () => {
     const db = database(env.DB);
@@ -254,6 +528,51 @@ describe("real SQLite ledger integration", () => {
     expect(result.review).toBe(true);
     expect((await ownTransaction(db, "u", result.id)).excluded).toBe(true);
     expect(total(await db.select().from(s.transactions))).toBe(7532);
+  });
+  it("predicts each preview row's category with the commit classifier without saving it as a choice", async () => {
+    const db = database(env.DB);
+    await db.insert(s.rules).values({
+      id: "r1",
+      userId: "u",
+      pattern: "corner bakery",
+      merchant: "Corner Bakery",
+      category: "Groceries",
+    });
+    const response = await req("/imports/preview", "POST", {
+      accountId: "a",
+      filename: "predict.csv",
+      hash: "c".repeat(64),
+      sourceType: "csv",
+      rows: [
+        input({ sourceType: "csv", description: "CORNER BAKERY 5521" }),
+        input({ sourceType: "csv", description: "STARBUCKS 1182" }),
+        input({ sourceType: "csv", description: "Mystery Vendor" }),
+      ],
+    });
+    const preview = (await response.json()) as {
+      id: string;
+      rows: {
+        category?: string;
+        prediction: { category: string; classificationSource: string };
+      }[];
+    };
+    expect(preview.rows.map((r) => r.prediction)).toMatchObject([
+      { category: "Groceries", classificationSource: "rule" },
+      { category: "Coffee", classificationSource: "keyword" },
+      { category: "Other", classificationSource: "review" },
+    ]);
+    // The prediction is not the user's category: sending the rows back must not pin them.
+    expect(preview.rows.every((r) => r.category === undefined)).toBe(true);
+    expect(await db.select().from(s.transactions)).toHaveLength(0);
+    await req("/imports/" + preview.id + "/commit", "POST", {
+      rows: preview.rows,
+    });
+    const committed = await db.select().from(s.transactions);
+    expect(committed.map((t) => t.classificationSource).sort()).toEqual([
+      "keyword",
+      "review",
+      "rule",
+    ]);
   });
   it("previews, commits, replays and deletes imports without deleting supported canonicals", async () => {
     const db = database(env.DB);
@@ -375,6 +694,81 @@ describe("authorization and untrusted input", () => {
       userId: "v",
     });
     expect((await db.select().from(s.budgets))[0].userId).toBe("u");
+  });
+  it("keeps Income and Transfers out of budgets and goals and lists spending categories", async () => {
+    const month = "2026-09";
+    for (const category of ["Income", "Transfers"]) {
+      expect(
+        (await req("/budgets", "POST", { month, category, amountCents: 1 }))
+          .status,
+      ).toBe(400);
+      expect(
+        (
+          await req("/goals", "POST", {
+            name: "Save",
+            category,
+            targetCents: 1,
+            month,
+          })
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await req("/budgets", "POST", {
+          month,
+          category: "Groceries",
+          amountCents: 1,
+        })
+      ).status,
+    ).toBe(200);
+    const boot = (await (await req("/bootstrap")).json()) as {
+      categories: string[];
+      spendingCategories: string[];
+    };
+    expect(boot.categories).toContain("Income");
+    expect(boot.spendingCategories).toContain("Groceries");
+    expect(boot.spendingCategories).not.toContain("Income");
+    expect(boot.spendingCategories).not.toContain("Transfers");
+  });
+  it("deletes only the user's own budget, audits it and marks snapshots stale", async () => {
+    const db = database(env.DB);
+    await db.insert(s.budgets).values([
+      {
+        id: "mine",
+        userId: "u",
+        month: "2026-09",
+        category: "Overall",
+        amountCents: 100,
+      },
+      {
+        id: "theirs",
+        userId: "v",
+        month: "2026-09",
+        category: "Overall",
+        amountCents: 100,
+      },
+    ]);
+    await db.insert(s.snapshots).values({
+      id: "snap",
+      userId: "u",
+      month: "2026-09",
+      facts: {},
+      stale: false,
+      createdAt: "",
+    });
+    expect((await req("/budgets/theirs", "DELETE")).status).toBe(200);
+    expect(await db.select().from(s.budgets)).toHaveLength(2);
+    expect((await req("/budgets/mine", "DELETE")).status).toBe(200);
+    expect((await db.select().from(s.budgets)).map((b) => b.id)).toEqual([
+      "theirs",
+    ]);
+    const audit = await db
+      .select()
+      .from(s.audit)
+      .where(eq(s.audit.action, "budget.deleted"));
+    expect(audit.map((a) => [a.userId, a.entityId])).toEqual([["u", "mine"]]);
+    expect((await db.select().from(s.snapshots))[0].stale).toBe(true);
   });
   it("encrypts tokens with owner binding and rejects tampering", async () => {
     const encrypted = await encryptToken("access-secret", key, "u");

@@ -16,16 +16,60 @@ import {
   Wallet,
   ShoppingBasket,
   Utensils,
-  Car,
   House,
   Film,
   Coffee,
   ShoppingBag,
   Zap,
   CircleHelp,
+  Banknote,
+  ArrowLeftRight,
+  Percent,
+  Fish,
+  Sandwich,
+  Truck,
+  Cookie,
+  Briefcase,
+  Fuel,
+  CircleParking,
+  Milestone,
+  CarTaxiFront,
+  TrainFront,
+  Wrench,
+  ShieldCheck,
+  Flame,
+  Droplet,
+  Wifi,
+  Smartphone,
+  SprayCan,
+  Ticket,
+  Gamepad2,
+  Tv,
+  TreePine,
+  Shirt,
+  Laptop,
+  Backpack,
+  Sofa,
+  Dumbbell,
+  Pill,
+  Stethoscope,
+  Smile,
+  Scissors,
+  Plane,
+  Shield,
+  Repeat,
+  GraduationCap,
+  Gift,
+  HeartHandshake,
+  Shapes,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { money } from "../shared/money";
+import {
+  nonSpendingCategories,
+  spendingCategories,
+  type categories,
+} from "../shared/types";
 import type { Bootstrap } from "./api";
 export interface AppState {
   month: string;
@@ -202,14 +246,45 @@ export function Metric({
     </div>
   );
 }
+/** Chart axis money: whole dollars with a real minus sign before the $ ("−$130", not "$-130"). */
+export const axisMoney = (cents: number) =>
+  (cents < 0 ? "−" : "") +
+  "$" +
+  Math.abs(Number(cents) / 100).toLocaleString("en-US");
+export type BudgetStatus = {
+  key: "within" | "at" | "over";
+  label: string;
+  tone: "green" | "amber" | "red";
+};
+/** How each classification source is named to people, everywhere in the app. */
+export const sourceLabels: Record<string, string> = {
+  user: "Your choice",
+  rule: "Your learned rule",
+  bank: "Bank category",
+  keyword: "SpendLens keywords",
+  embedding: "AI (similar merchants)",
+  ai: "AI suggestion",
+  review: "Needs your review",
+  type: "Transaction type",
+};
+/** Where spending stands against a limit: within it, exactly at it ($0 left), or over it. */
+export function budgetStatus(spent: number, max: number): BudgetStatus {
+  if (spent > max) return { key: "over", label: "Over budget", tone: "red" };
+  if (max > 0 && spent === max)
+    return { key: "at", label: "At limit", tone: "amber" };
+  return { key: "within", label: "Within plan", tone: "green" };
+}
 export function Progress({
   value,
   max,
   label,
+  limit = true,
 }: {
   value: number;
   max: number;
   label?: string;
+  /** False when max is a scale, not a limit (for example the busiest day), so no at-limit or over tones. */
+  limit?: boolean;
 }) {
   return (
     <div
@@ -221,7 +296,7 @@ export function Progress({
       aria-valuenow={Math.min(Math.max(value, 0), max || 1)}
     >
       <div
-        className={value > max ? "over" : ""}
+        className={limit ? budgetStatus(value, max).key : undefined}
         style={{
           width: `${max ? Math.max(0, Math.min(100, (value / max) * 100)) : 0}%`,
         }}
@@ -286,19 +361,77 @@ export function Badge({
 }) {
   return <span className={"badge " + tone}>{children}</span>;
 }
+/** One icon per category (every entry in shared/types `categories`); unknown names get "?". */
+type Category = (typeof categories)[number];
+const categoryIcons: Record<Category, LucideIcon> = {
+  Groceries: ShoppingBasket,
+  "Meat & Seafood": Fish,
+  Restaurants: Utensils,
+  "Fast Food": Sandwich,
+  Coffee: Coffee,
+  Delivery: Truck,
+  Snacks: Cookie,
+  "Work Food": Briefcase,
+  Gas: Fuel,
+  Parking: CircleParking,
+  Tolls: Milestone,
+  "Ride Share": CarTaxiFront,
+  "Public Transit": TrainFront,
+  "Vehicle Maintenance": Wrench,
+  "Vehicle Insurance": ShieldCheck,
+  Rent: House,
+  Electricity: Zap,
+  "Gas Utility": Flame,
+  Water: Droplet,
+  Internet: Wifi,
+  Phone: Smartphone,
+  "Home Supplies": SprayCan,
+  Movies: Film,
+  Events: Ticket,
+  Gaming: Gamepad2,
+  Streaming: Tv,
+  Recreation: TreePine,
+  Amazon: ShoppingBag,
+  Clothing: Shirt,
+  Electronics: Laptop,
+  "Personal Items": Backpack,
+  Household: Sofa,
+  Gym: Dumbbell,
+  Pharmacy: Pill,
+  Medical: Stethoscope,
+  Dental: Smile,
+  "Personal Care": Scissors,
+  Travel: Plane,
+  Insurance: Shield,
+  Subscriptions: Repeat,
+  Education: GraduationCap,
+  "Fees & Interest": Percent,
+  Gifts: Gift,
+  Charity: HeartHandshake,
+  Income: Banknote,
+  Transfers: ArrowLeftRight,
+  Other: Shapes,
+};
 export const categoryIcon = (category: string): LucideIcon =>
-  ({
-    Groceries: ShoppingBasket,
-    "Meat & Seafood": ShoppingBasket,
-    Restaurants: Utensils,
-    Delivery: Utensils,
-    Gas: Car,
-    Rent: House,
-    Movies: Film,
-    Coffee,
-    Electricity: Zap,
-    Amazon: ShoppingBag,
-  })[category] ?? CircleHelp;
+  categoryIcons[category as Category] ?? CircleHelp;
+/**
+ * Every category as <option>s: spending first, then Income and Transfers in their own group,
+ * since they are never spending. For pickers that may file any row (filters, edits, rules).
+ */
+export function CategoryOptions() {
+  return (
+    <>
+      {spendingCategories.map((c) => (
+        <option key={c}>{c}</option>
+      ))}
+      <optgroup label="Money in & transfers">
+        {nonSpendingCategories.map((c) => (
+          <option key={c}>{c}</option>
+        ))}
+      </optgroup>
+    </>
+  );
+}
 export function CategoryIcon({ category }: { category: string }) {
   const Icon = categoryIcon(category);
   return (

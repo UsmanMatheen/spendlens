@@ -1,8 +1,18 @@
+// Screens smoke test on the seeded demo account (run `npm run db:seed` first).
+//
+// Screenshots go to Playwright's output folder (test-results/, gitignored) so a
+// normal run leaves git clean. To refresh the README images in docs/screenshots,
+// run: UPDATE_SCREENSHOTS=1 npx playwright test screens
 import { test, expect } from "@playwright/test";
 import { readFileSync, mkdirSync } from "node:fs";
+import { signIn } from "./helpers";
 test("demo screens work at mobile, tablet, desktop and large desktop sizes", async ({
   page,
-}) => {
+}, testInfo) => {
+  const shots =
+    process.env.UPDATE_SCREENSHOTS === "1"
+      ? "docs/screenshots"
+      : testInfo.outputPath("screenshots");
   const login = JSON.parse(readFileSync(".local/demo-login.json", "utf8")) as {
     email: string;
     password: string;
@@ -10,12 +20,7 @@ test("demo screens work at mobile, tablet, desktop and large desktop sizes", asy
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
-  await page.getByLabel("Email address").fill(login.email);
-  await page.getByLabel("Password", { exact: true }).fill(login.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Your money, in focus." }),
-  ).toBeVisible();
+  await signIn(page, login.email, login.password);
   for (const width of [390, 768, 1440, 1920]) {
     await page.setViewportSize({ width, height: 1000 });
     for (const path of [
@@ -45,20 +50,24 @@ test("demo screens work at mobile, tablet, desktop and large desktop sizes", asy
         .toBe(true);
     }
   }
-  mkdirSync("docs/screenshots", { recursive: true });
+  mkdirSync(shots, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto("/");
   await expect(page.locator(".trend-chart .recharts-surface")).toBeVisible();
-  await expect(page.locator(".trend-chart .recharts-area path").first()).toBeVisible();
-  await expect(page.locator(".donut-wrap .recharts-pie-sector").first()).toBeVisible();
+  await expect(
+    page.locator(".trend-chart .recharts-area path").first(),
+  ).toBeVisible();
+  await expect(
+    page.locator(".donut-wrap .recharts-pie-sector").first(),
+  ).toBeVisible();
   await page.screenshot({
-    path: "docs/screenshots/overview.png",
+    path: `${shots}/overview.png`,
     fullPage: true,
     animations: "disabled",
   });
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.screenshot({
-    path: "docs/screenshots/dark.png",
+    path: `${shots}/dark.png`,
     fullPage: true,
     animations: "disabled",
   });
@@ -69,7 +78,7 @@ test("demo screens work at mobile, tablet, desktop and large desktop sizes", asy
     )
     .toBe(true);
   await page.screenshot({
-    path: "docs/screenshots/mobile.png",
+    path: `${shots}/mobile.png`,
     fullPage: true,
     animations: "disabled",
   });

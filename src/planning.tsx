@@ -37,10 +37,13 @@ import {
   Loading,
   ErrorState,
   CategoryIcon,
+  Confirm,
+  budgetStatus,
+  axisMoney,
 } from "./components";
 import { useAnalytics, chartColors } from "./overview";
 import {
-  categories,
+  spendingCategories,
   type FinancialQuery,
   type Transaction,
 } from "../shared/types";
@@ -50,10 +53,13 @@ export function Budgets() {
   const { month, bootstrap } = useApp(),
     a = useAnalytics(),
     [editing, setEditing] = useState<{
+      /** Set when editing a saved budget: the category is then fixed. */
+      id?: string;
       category: string;
       amount: string;
       fixed: boolean;
     } | null>(null),
+    [deleting, setDeleting] = useState(false),
     [suggestions, setSuggestions] = useState(false);
   const save = useAction(
     (data: { category: string; amount: string; fixed: boolean }) =>
@@ -64,6 +70,10 @@ export function Budgets() {
         fixed: data.fixed,
       }),
     "Budget saved",
+  );
+  const remove = useAction(
+    (id: string) => send("/budgets/" + id, {}, "DELETE"),
+    "Budget deleted",
   );
   if (a.isLoading) return <Loading />;
   if (a.error) return <ErrorState error={a.error} />;
@@ -116,6 +126,9 @@ export function Budgets() {
             className="text-link"
             onClick={() =>
               setEditing({
+                id: bootstrap.budgets.find(
+                  (b) => b.month === month && b.category === "Overall",
+                )?.id,
                 category: "Overall",
                 amount: String(data.budgetCents / 100),
                 fixed: false,
@@ -173,6 +186,7 @@ export function Budgets() {
                   aria-label={"Edit " + b.category + " budget"}
                   onClick={() =>
                     setEditing({
+                      id: b.id,
                       category: b.category,
                       amount: String(b.amountCents / 100),
                       fixed: b.fixed,
@@ -197,8 +211,8 @@ export function Budgets() {
                     ? money(spent - b.amountCents) + " over"
                     : money(b.amountCents - spent) + " left"}
                 </span>
-                <Badge tone={spent > b.amountCents ? "red" : "green"}>
-                  {spent > b.amountCents ? "Over budget" : "Within plan"}
+                <Badge tone={budgetStatus(spent, b.amountCents).tone}>
+                  {budgetStatus(spent, b.amountCents).label}
                 </Badge>
               </div>
             </Card>
@@ -235,6 +249,7 @@ export function Budgets() {
           <label>
             Category
             <select
+              disabled={!!editing?.id}
               value={editing?.category ?? "Overall"}
               onChange={(e) =>
                 setEditing((v) =>
@@ -243,10 +258,19 @@ export function Budgets() {
               }
             >
               <option>Overall</option>
-              {categories.map((c) => (
+              {spendingCategories.map((c) => (
                 <option key={c}>{c}</option>
               ))}
+              {/* An older budget on a category that is no longer budgetable still shows its name. */}
+              {editing?.category &&
+                editing.category !== "Overall" &&
+                !(spendingCategories as readonly string[]).includes(
+                  editing.category,
+                ) && <option>{editing.category}</option>}
             </select>
+            {editing?.id && (
+              <small>To budget a different category, add a new budget.</small>
+            )}
           </label>
           <label>
             Monthly amount ($)
@@ -274,8 +298,39 @@ export function Budgets() {
           <button className="button full" disabled={save.isPending}>
             Save budget
           </button>
+          {editing?.id && editing.category !== "Overall" && (
+            <button
+              type="button"
+              className="button secondary full danger-text"
+              onClick={() => setDeleting(true)}
+            >
+              <Trash2 size={15} />
+              Delete budget
+            </button>
+          )}
         </form>
       </Modal>
+      <Confirm
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={`Delete the ${editing?.category ?? ""} budget?`}
+        action="Delete budget"
+        busy={remove.isPending}
+        onConfirm={() =>
+          editing?.id &&
+          remove.mutate(editing.id, {
+            onSuccess: () => {
+              setDeleting(false);
+              setEditing(null);
+            },
+          })
+        }
+      >
+        <p>
+          This removes the {editing?.category} budget for this month. Your
+          transactions are not changed.
+        </p>
+      </Confirm>
       <Modal
         open={suggestions}
         onClose={() => setSuggestions(false)}
@@ -419,7 +474,7 @@ function Goals() {
             Category
             <select name="category">
               <option>Overall</option>
-              {categories.map((c) => (
+              {spendingCategories.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
@@ -491,8 +546,18 @@ export function Insights() {
       </Card>
       {result && (
         <Card
-          title={`${money(result.totalCents)} · ${result.count} matching records`}
-          action={<Badge>{result.query.metric} spending</Badge>}
+          title={`${money(result.totalCents)} · ${result.count} matching record${result.count === 1 ? "" : "s"}`}
+          action={
+            // Income and Transfers answers are money received or moved, never spending.
+            <Badge>
+              {result.query.metric}{" "}
+              {result.query.category === "Income"
+                ? "received"
+                : result.query.category === "Transfers"
+                  ? "moved"
+                  : "spending"}
+            </Badge>
+          }
         >
           <p className="help-text">
             {result.query.from} through {result.query.to}
@@ -716,6 +781,7 @@ export function Insights() {
               <Progress
                 value={h.amountCents}
                 max={Math.max(...d.heatmap.map((x) => x.amountCents), 1)}
+                limit={false}
               />
               <strong>{money(h.amountCents)}</strong>
             </div>
@@ -867,8 +933,11 @@ export function Reports() {
         />
         <Metric
           label="BUDGET OUTCOME"
-          value={money(d.remainingCents)}
-          detail={d.budgetState}
+          // Without a budget there is nothing to come out ahead or behind of: show what was spent.
+          value={
+            d.budgetCents ? money(d.remainingCents) : money(d.personalCents)
+          }
+          detail={d.budgetCents ? d.budgetState : "Spent · No budget set"}
         />
         <Metric
           label="NO-SPEND DAYS"
@@ -885,7 +954,7 @@ export function Reports() {
                 <strong>{money(c.amountCents)}</strong>
                 <small>
                   {c.changeBps === null
-                    ? "No previous spend"
+                    ? "Not enough history to compare"
                     : `${(c.changeBps / 100).toFixed(1)}% vs previous`}
                 </small>
               </div>
@@ -905,7 +974,7 @@ export function Reports() {
                   tickLine={false}
                 />
                 <YAxis
-                  tickFormatter={(v) => "$" + v / 100}
+                  tickFormatter={(v) => axisMoney(v)}
                   tick={{ fill: "var(--muted)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
@@ -957,7 +1026,7 @@ export function Reports() {
                 tickFormatter={(v) => v.slice(5)}
               />
               <YAxis
-                tickFormatter={(v) => "$" + v / 100}
+                tickFormatter={(v) => axisMoney(v)}
                 tick={{ fill: "var(--muted)", fontSize: 11 }}
               />
               <Tooltip formatter={(v) => money(Number(v))} />
@@ -1018,6 +1087,10 @@ export function Reports() {
           transfers, income, rewards, reimbursements, duplicates, removed
           transactions, and excluded accounts. Refunds reduce spending. Pending
           transactions are separate by default.
+        </p>
+        <p>
+          Income and Transfers never count as spending, whatever their amount:
+          they stay out of totals, budgets, goals and forecasts.
         </p>
         <p>
           Forecasts combine weekday spending history with expected recurring

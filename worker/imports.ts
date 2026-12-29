@@ -17,7 +17,11 @@ import {
   flushIngestion,
 } from "./store";
 import { transactionInput, sourceSchema } from "../shared/types";
-import { duplicateCandidate, normalizeMerchant } from "../shared/ledger";
+import {
+  classify,
+  duplicateCandidate,
+  normalizeMerchant,
+} from "../shared/ledger";
 import { cents, sum, ratio } from "../shared/money";
 import { parseCSV, sha256 } from "../shared/imports";
 import { WorkersAIProvider } from "./ai";
@@ -71,7 +75,7 @@ export function registerImports(app: App) {
         .parse(await c.req.json()),
       uid = c.get("userId"),
       db = database(c.env.DB);
-    await ownAccount(db, uid, data.accountId);
+    const account = await ownAccount(db, uid, data.accountId);
     const existing = await db
       .select()
       .from(s.imports)
@@ -106,6 +110,27 @@ export function registerImports(app: App) {
           lte(s.transactions.date, to),
         ),
       );
+    const rules = await db
+      .select()
+      .from(s.rules)
+      .where(eq(s.rules.userId, uid));
+    // The category commit would give, without AI. Kept apart from `category`, which means the
+    // user's own choice: rows sent back to commit must not pin a prediction as a user decision.
+    const predict = (row: (typeof rows)[number]) => {
+      let result = classify(row, rules);
+      if (
+        !row.type &&
+        row.direction === "credit" &&
+        account.type === "credit" &&
+        result.type === "income"
+      )
+        result = classify({ ...row, type: "refund" }, rules);
+      return {
+        category: result.category,
+        classificationSource: result.classificationSource,
+        type: result.type,
+      };
+    };
     const claimed = new Set<string>();
     let matched = 0,
       possible = 0;
@@ -139,6 +164,7 @@ export function registerImports(app: App) {
         ...row,
         matchId: match?.id ?? null,
         possibleDuplicate: !!candidate && !candidate.exact,
+        prediction: predict(row),
       };
     });
     const extractedTotal = sum(
@@ -264,6 +290,13 @@ export function registerImports(app: App) {
         .update(s.imports)
         .set({ status: "committed", report, rows: [] })
         .where(eq(s.imports.id, id)),
+      db
+        .insert(s.preferences)
+        .values({ userId: uid, onboarded: true })
+        .onConflictDoUpdate({
+          target: s.preferences.userId,
+          set: { onboarded: true },
+        }),
       auditOp(db, uid, "import.committed", id, {
         count: row.rows.length,
         matched,

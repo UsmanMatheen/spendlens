@@ -1,6 +1,7 @@
 import Papa from "papaparse";
 import { transactionInput, type TransactionInput } from "./types";
 import { cents } from "./money";
+import { fromBankLabel } from "./categories";
 export function parseDate(raw: string): string {
   const value = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
@@ -64,6 +65,7 @@ export function parseCSV(
           description,
           amountCents: amount,
           direction,
+          bankCategory: fromBankLabel(row["category"]),
           sourceType: "csv",
           confidence: 1,
         }),

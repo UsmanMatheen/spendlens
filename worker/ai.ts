@@ -1,6 +1,11 @@
 import { z } from "zod";
 import type { Env } from "./env";
-import { querySchema, categories, type FinancialQuery } from "../shared/types";
+import {
+  querySchema,
+  categories,
+  spendingCategories,
+  type FinancialQuery,
+} from "../shared/types";
 import { redact } from "../shared/imports";
 import { database, newId, now } from "./store";
 import { usage } from "./schema";
@@ -119,13 +124,14 @@ export class WorkersAIProvider implements AIProvider {
       content.image,
     );
   }
+  /** Only spending categories: Income and Transfers come from the transaction type, never AI. */
   classifyTransaction(description: string) {
     return this.structured(
       "classification",
-      `Choose a category from ${JSON.stringify(categories)}. Schema {"category":"category","confidence":0.0}. Data: ${JSON.stringify(redact(description))}`,
+      `Choose a category from ${JSON.stringify(spendingCategories)}. Schema {"category":"category","confidence":0.0}. Data: ${JSON.stringify(redact(description))}`,
       z
         .object({
-          category: z.enum(categories),
+          category: z.enum(spendingCategories),
           confidence: z.number().min(0).max(1),
         })
         .strict(),

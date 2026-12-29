@@ -34,6 +34,11 @@ const transaction = (
   amount,
   iso_currency_code: "USD",
   pending,
+  personal_finance_category: {
+    primary: "FOOD_AND_DRINK",
+    detailed: "FOOD_AND_DRINK_GROCERIES",
+    confidence_level: "HIGH",
+  },
 });
 const account = {
   account_id: "plaid-account",
@@ -107,30 +112,26 @@ describe("Plaid synchronization against SQLite", () => {
     fixture = testDatabase();
     env = { ...envBase, DB: fixture.binding };
     const db = database(env.DB);
-    await db
-      .insert(s.user)
-      .values({
-        id: "user",
-        name: "Alex",
-        email: "sync@example.test",
-        emailVerified: false,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    await db
-      .insert(s.plaidItems)
-      .values({
-        id: "item",
-        userId: "user",
-        providerId: "remote-item",
-        encryptedToken: await encryptToken(
-          "access",
-          env.TOKEN_ENCRYPTION_KEY,
-          "user",
-        ),
-        institution: "Test bank",
-        createdAt: "",
-      });
+    await db.insert(s.user).values({
+      id: "user",
+      name: "Alex",
+      email: "sync@example.test",
+      emailVerified: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.insert(s.plaidItems).values({
+      id: "item",
+      userId: "user",
+      providerId: "remote-item",
+      encryptedToken: await encryptToken(
+        "access",
+        env.TOKEN_ENCRYPTION_KEY,
+        "user",
+      ),
+      institution: "Test bank",
+      createdAt: "",
+    });
   });
   afterEach(() => fixture.close());
   it("adds, modifies, replaces pending, removes, and advances the cursor", async () => {
@@ -161,6 +162,10 @@ describe("Plaid synchronization against SQLite", () => {
     let rows = await database(env.DB).select().from(s.transactions);
     expect(rows).toHaveLength(1);
     expect(rows[0].pending).toBe(true);
+    // Plaid said groceries; the Patel Brothers keyword agrees within the food family.
+    expect(rows[0].classificationSource).toBe("keyword");
+    expect(rows[0].category).toBe("Groceries");
+    expect(rows[0].bankCategory).toBe("FOOD_AND_DRINK_GROCERIES");
     await syncItem(env, "user", "item", provider);
     rows = await database(env.DB).select().from(s.transactions);
     expect(rows).toHaveLength(1);

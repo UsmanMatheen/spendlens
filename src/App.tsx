@@ -35,6 +35,7 @@ import {
   authClient,
   useData,
   useAction,
+  useReviewCount,
   send,
   queryClient,
   type Bootstrap,
@@ -84,6 +85,14 @@ const nav = [
   ["/shared", "Shared expenses", Users],
   ["/reports", "Reports", FileText],
 ] as const;
+// Pages that don't depend on the selected month or account, so the global pickers are hidden there.
+// The Review inbox covers every month and account.
+const pagesWithoutPeriod = new Set([
+  "/accounts",
+  "/import",
+  "/review",
+  "/settings",
+]);
 function Logo() {
   return (
     <span className="brand">
@@ -258,8 +267,15 @@ function Command({ open, onClose }: { open: boolean; onClose: () => void }) {
               placeholder="Merchant, date, amount, notes, or tags…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-describedby={search.trim() ? "command-hint" : undefined}
             />
           </div>
+          {search.trim() && (
+            <p id="command-hint" className="command-hint">
+              Press <kbd>Enter</kbd> to search transactions for “{search.trim()}
+              ”
+            </p>
+          )}
         </form>
         <div className="command-links">
           {nav
@@ -286,7 +302,8 @@ function Command({ open, onClose }: { open: boolean; onClose: () => void }) {
 }
 export default function App() {
   const { data: session, isPending } = authClient.useSession();
-  const bootstrap = useData<Bootstrap>("/bootstrap");
+  // Signed-out visitors see only the sign-in page, so nothing is asked of the API until then.
+  const bootstrap = useData<Bootstrap>("/bootstrap", !!session);
   const [month, setMonth] = useState(iso(new Date()).slice(0, 7)),
     [account, setAccount] = useState(""),
     [includePending, setIncludePending] = useState(false),
@@ -298,7 +315,9 @@ export default function App() {
       () => localStorage.getItem("spendlens-theme") === "dark",
     );
   const location = useLocation(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    reviewCount = useReviewCount(!!session) ?? 0,
+    showPeriod = !pagesWithoutPeriod.has(location.pathname);
   const seed = useAction(() => send("/demo"), "Your demo ledger is ready");
   const onboarding = useAction(
     () => send("/preferences", { onboarded: true }, "PATCH"),
@@ -323,7 +342,7 @@ export default function App() {
   }, [session]);
   if (isPending) return <Loading />;
   if (!session) return <Auth />;
-  if (bootstrap.isLoading) return <Loading />;
+  if (bootstrap.isPending) return <Loading />;
   if (bootstrap.error)
     return (
       <ErrorState
@@ -353,6 +372,9 @@ export default function App() {
       }}
     >
       <div className="app-shell">
+        <a className="skip-link" href="#main-content">
+          Skip to content
+        </a>
         <aside className={"sidebar " + (mobile ? "mobile-open" : "")}>
           <NavLink to="/" className="logo-link" aria-label="SpendLens home">
             <Logo />
@@ -366,13 +388,26 @@ export default function App() {
                 end={path === "/"}
                 onClick={() => setMobile(false)}
                 className={i === 5 ? "nav-divider" : ""}
+                aria-describedby={
+                  path === "/review" && reviewCount > 0
+                    ? "review-count"
+                    : undefined
+                }
               >
                 <Icon size={19} />
                 <span>{label}</span>
-                {path === "/review" && <span className="nav-dot" />}
+                {path === "/review" && reviewCount > 0 && (
+                  <span className="nav-dot" aria-hidden="true" />
+                )}
               </NavLink>
             ))}
           </nav>
+          {/* Outside the link so the link's name stays "Review inbox"; read as its description. */}
+          {reviewCount > 0 && (
+            <span id="review-count" className="sr-only">
+              {reviewCount} to review
+            </span>
+          )}
           <div className="sidebar-footer">
             <div className="sidebar-tip">
               <span className="tip-icon">
@@ -454,8 +489,12 @@ export default function App() {
               </button>
             </div>
           </header>
-          <main id="main-content">
-            <div className="period-bar">
+          <main id="main-content" tabIndex={-1}>
+            <div
+              className={
+                "period-bar" + (showPeriod ? "" : " no-period-controls")
+              }
+            >
               <span className="period-greeting">
                 {new Date().getHours() < 12
                   ? "Good morning"
@@ -465,46 +504,48 @@ export default function App() {
                 , {session.user.name.split(" ")[0]}{" "}
                 <span className="greeting-dot">✳</span>
               </span>
-              <div className="period-controls">
-                <select
-                  aria-label="Filter by account"
-                  value={account}
-                  onChange={(e) => setAccount(e.target.value)}
-                >
-                  <option value="">All accounts</option>
-                  {data.accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-                <div className="month-control">
-                  <button
-                    aria-label="Previous month"
-                    onClick={() => setMonth(shiftMonth(month, -1))}
+              {showPeriod && (
+                <div className="period-controls">
+                  <select
+                    aria-label="Filter by account"
+                    value={account}
+                    onChange={(e) => setAccount(e.target.value)}
                   >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <label className="month-picker">
-                    <span>{monthLabel}</span>
-                    <input
-                      aria-label="Month"
-                      type="month"
-                      value={month}
-                      onChange={(e) => {
-                        if (e.target.value) setMonth(e.target.value);
-                      }}
-                    />
-                  </label>
-                  <button
-                    aria-label="Next month"
-                    disabled={month >= iso(new Date()).slice(0, 7)}
-                    onClick={() => setMonth(shiftMonth(month, 1))}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
+                    <option value="">All accounts</option>
+                    {data.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="month-control">
+                    <button
+                      aria-label="Previous month"
+                      onClick={() => setMonth(shiftMonth(month, -1))}
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <label className="month-picker">
+                      <span>{monthLabel}</span>
+                      <input
+                        aria-label="Month"
+                        type="month"
+                        value={month}
+                        onChange={(e) => {
+                          if (e.target.value) setMonth(e.target.value);
+                        }}
+                      />
+                    </label>
+                    <button
+                      aria-label="Next month"
+                      disabled={month >= iso(new Date()).slice(0, 7)}
+                      onClick={() => setMonth(shiftMonth(month, 1))}
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             {!data.preferences.onboarded && (
               <section className="onboarding">
