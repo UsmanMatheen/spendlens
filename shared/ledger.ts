@@ -197,11 +197,44 @@ export function reconcileEdit(
     return {
       error: `This transaction is money coming in, so its type can't be ${label}. Choose refund for money back from a purchase, income, or a transfer.`,
     };
-  if (!fits(category, type))
-    return {
-      error: `${category} doesn't go with the type ${label}. Income goes with income or rewards, Transfers with transfers or card payments, and every other category with spending, refunds or reimbursements.`,
-    };
+  if (!fits(category, type)) return mismatch(category, type);
   return { type, category };
+}
+const mismatch = (category: string, type: TxType) => ({
+  error: `${category} doesn't go with the type ${type.replace(/_/g, " ")}. Income goes with income or rewards, Transfers with transfers or card payments, and every other category with spending, refunds or reimbursements.`,
+});
+/**
+ * The same rules as `reconcileEdit`, for a transaction you add by hand. The starting point is
+ * what a row of that direction is without a choice: an expense going out, income coming in.
+ * - A type you choose is checked against the direction (no refund going out, no expense
+ *   coming in), with the same refusals as an edit.
+ * - A category alone moves the type as an edit does (Income, Transfers) or is refused (a
+ *   spending category on money coming in needs the type Refund).
+ * - A type and a category chosen together must agree; neither silently moves the other.
+ * Returns the type and category to save as your choice; undefined leaves it to `classify`.
+ */
+export function reconcileCreate(
+  direction: "debit" | "credit",
+  choice: { type?: TxType; category?: string },
+): { type?: TxType; category?: string } | { error: string } {
+  const base: TxType = direction === "credit" ? "income" : "expense";
+  if (choice.type === undefined) {
+    if (choice.category === undefined) return {};
+    // An empty stored category makes any category a change, judged against the base type.
+    return reconcileEdit(
+      { direction, type: base, category: "" },
+      { category: choice.category },
+    );
+  }
+  const typed = reconcileEdit(
+    { direction, type: base, category: typeCategory(base) ?? "Other" },
+    { type: choice.type },
+  );
+  if ("error" in typed) return typed;
+  if (choice.category === undefined) return { type: typed.type };
+  if (choice.category !== "Other" && !ruleFits(choice.category, typed.type))
+    return mismatch(choice.category, typed.type);
+  return { type: typed.type, category: choice.category };
 }
 // Paying a card balance, in the wording banks and card issuers use on statements. An autopay
 // or e-pay alone is not enough (utilities, phone and insurance bills use the same words), so

@@ -21,6 +21,7 @@ Because the type decides how a row counts, a category may never say something th
 - **Direction limits the type.** Money going out is never a refund or reimbursement, and money coming in is never an expense, fee or interest (that is a refund). Income or a reward going out is allowed. It is an income reversal, such as a payroll clawback: it never counts as spending and reduces net income, as in large personal-finance apps where a negative amount in an income category lowers income.
 - Changing both type and category to things that contradict each other (for example type expense with category Income) is refused with a reason. A bulk edit checks every row first and changes none if one does not fit.
 - Fields sent unchanged are not changes, and a row that neither edit touches is never refused, even if older data left it mismatched.
+- **Adding a transaction by hand** (`POST /api/transactions`) follows the same rules through `reconcileCreate`, starting from an expense going out or income coming in. A category alone moves the type or is refused as above; a chosen type is checked against the direction; a type and category chosen together must agree, and neither silently moves the other. The refusal messages are the edit's.
 
 ## Shared expenses
 

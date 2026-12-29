@@ -39,7 +39,7 @@ import {
   spendingCategorySchema,
 } from "../shared/types";
 import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
-import { reconcileEdit } from "../shared/ledger";
+import { reconcileCreate, reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -375,6 +375,15 @@ app.post("/api/transactions", async (c) => {
     sourceId: undefined,
     confidence: 1,
   });
+  // The same category and type rules as an edit, with the same refusals (reconcileCreate).
+  const coherent = reconcileCreate(input.direction, {
+    type: input.type,
+    category: input.category,
+  });
+  if ("error" in coherent)
+    throw new HTTPException(400, { message: coherent.error });
+  input.type = coherent.type;
+  input.category = coherent.category as typeof input.category;
   const result = await ingest(database(c.env.DB), c.get("userId"), input);
   return c.json(result, 201);
 });
