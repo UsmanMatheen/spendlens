@@ -74,7 +74,14 @@ export default function Overview() {
   if (!query.data) return null;
   const a = query.data,
     positive = a.categories.filter((c) => c.amountCents > 0),
-    pieTotal = positive.reduce((s, c) => s + c.amountCents, 0);
+    pieTotal = positive.reduce((s, c) => s + c.amountCents, 0),
+    // Refunds early in a month can push the running total below zero. The chart is a picture of
+    // spend, so its lines stop at $0; the tooltip still shows the real running total.
+    trend = a.cumulative.map((d) => ({
+      ...d,
+      currentShown: d.current === null ? null : Math.max(0, d.current),
+      previousShown: d.previous === null ? null : Math.max(0, d.previous),
+    }));
   return (
     <>
       <PageTitle
@@ -173,7 +180,7 @@ export default function Overview() {
               >
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
-                    data={a.cumulative}
+                    data={trend}
                     // Room on the right so the last day label ("Dec 31") is not cut off.
                     margin={{ top: 15, right: 24, left: -14, bottom: 0 }}
                   >
@@ -217,9 +224,17 @@ export default function Overview() {
                       axisLine={false}
                       tick={{ fill: "var(--muted)", fontSize: 11 }}
                       tickFormatter={(v) => axisMoney(Number(v))}
+                      domain={[0, "auto"]}
                     />
                     <Tooltip
-                      formatter={(value) => money(Number(value))}
+                      formatter={(value, _name, item) => {
+                        const raw = (item.payload as (typeof trend)[number])[
+                          item.dataKey === "previousShown"
+                            ? "previous"
+                            : "current"
+                        ];
+                        return money(Number(raw ?? value));
+                      }}
                       labelFormatter={(day) => `Day ${day}`}
                       contentStyle={{
                         background: "var(--surface)",
@@ -230,7 +245,7 @@ export default function Overview() {
                     />
                     <Area
                       type="monotone"
-                      dataKey="previous"
+                      dataKey="previousShown"
                       name="Previous period"
                       isAnimationActive={false}
                       stroke="#a9b2a8"
@@ -240,7 +255,7 @@ export default function Overview() {
                     />
                     <Area
                       type="monotone"
-                      dataKey="current"
+                      dataKey="currentShown"
                       name="My spend"
                       isAnimationActive={false}
                       stroke={chartColors[0]}
