@@ -2,7 +2,8 @@ import { drizzle } from "drizzle-orm/d1";
 import { and, eq, ne, gte, lte, inArray, asc } from "drizzle-orm";
 import * as s from "./schema";
 import {
-  classify,
+  classifyOnAccount,
+  refundNeedsReview,
   duplicateCandidate,
   normalizeMerchant,
   ruleFits,
@@ -354,16 +355,7 @@ export async function ingest(
   const rules = context
     ? context.rules
     : await db.select().from(s.rules).where(eq(s.rules.userId, userId));
-  let classification = classify(input, rules);
-  // A credit on a card is a refund, not income. Classify again so the category follows the
-  // refund (its merchant) instead of Income.
-  if (
-    !input.type &&
-    input.direction === "credit" &&
-    account.type === "credit" &&
-    classification.type === "income"
-  )
-    classification = classify({ ...input, type: "refund" }, rules);
+  const classification = classifyOnAccount(input, rules, account.type);
   let matched = !!existing,
     ambiguous = false;
   if (!existing) {
@@ -561,7 +553,8 @@ export async function ingest(
       );
     if (purchases.length === 1)
       await linkRefund(db, userId, id, purchases[0].id);
-    else
+    else if (refundNeedsReview(classification)) {
+      value.review = true;
       await db
         .update(s.transactions)
         .set({
@@ -570,6 +563,7 @@ export async function ingest(
             "Match this refund to a purchase to confirm your personal credit.",
         })
         .where(eq(s.transactions.id, id));
+    }
   }
   return { id, matched, review: value.review };
 }

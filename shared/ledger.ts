@@ -329,6 +329,36 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
         : null,
   };
 }
+/**
+ * `classify` plus the refund step, for every path that files a new row (import preview, import
+ * commit, bank sync, adding by hand), so they agree. A credit on a card account is a refund,
+ * not income: classify again as a refund so the category follows its merchant instead of Income.
+ * Only applies when no type was given.
+ */
+export function classifyOnAccount(
+  input: TransactionInput,
+  rules: Rule[],
+  accountType: string,
+) {
+  const result = classify(input, rules);
+  if (
+    !input.type &&
+    input.direction === "credit" &&
+    accountType === "credit" &&
+    result.type === "income"
+  )
+    return classify({ ...input, type: "refund" }, rules);
+  return result;
+}
+/**
+ * Whether a new refund with no matching purchase still needs you: only when nothing gave it a
+ * category (not you, a rule, the merchant or the bank). A refund you filed yourself, or one the
+ * refund step filed under its merchant's category, is not queued for review.
+ */
+export const refundNeedsReview = (c: {
+  category: string;
+  classificationSource: string;
+}) => c.classificationSource !== "user" && c.category === "Other";
 export function duplicateCandidate(
   input: TransactionInput,
   existing: Transaction[],

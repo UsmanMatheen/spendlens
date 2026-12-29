@@ -395,6 +395,49 @@ describe("real SQLite ledger integration", () => {
       "Coffee",
     );
   });
+  it("keeps a hand-added refund out of review once it has a category", async () => {
+    const db = database(env.DB),
+      add = async (body: Record<string, unknown>) => {
+        const res = await req("/transactions", "POST", {
+          accountId: "a",
+          date: "2026-09-18",
+          amountCents: 1200,
+          direction: "credit",
+          ...body,
+        });
+        expect(res.status).toBe(201);
+        return ownTransaction(
+          db,
+          "u",
+          ((await res.json()) as { id: string }).id,
+        );
+      };
+    // You chose the category, and no purchase matches: nothing to confirm.
+    expect(
+      await add({
+        description: "Neighborhood market",
+        type: "refund",
+        category: "Groceries",
+      }),
+    ).toMatchObject({ type: "refund", category: "Groceries", review: false });
+    expect(
+      await add({
+        description: "Office lunch payback",
+        type: "reimbursement",
+        category: "Restaurants",
+      }),
+    ).toMatchObject({ type: "reimbursement", review: false });
+    // A credit on a card is a refund; its merchant resolves the category.
+    expect(await add({ description: "STARBUCKS STORE 1001" })).toMatchObject({
+      type: "refund",
+      category: "Coffee",
+      review: false,
+    });
+    // With no category at all it still asks.
+    expect(
+      await add({ description: "Mystery credit", type: "refund" }),
+    ).toMatchObject({ category: "Other", review: true });
+  });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);
     const first = await ingest(
