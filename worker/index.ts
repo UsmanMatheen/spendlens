@@ -942,15 +942,18 @@ app.get("/api/rules", async (c) =>
   ),
 );
 // How many past rows a "remember this" rule would refile, so the client can offer it before saving.
+// `excludeId` leaves out the row being edited, which the edit itself files as your choice.
 app.get("/api/rules/preview", async (c) => {
-  const { merchant, category } = z
+  const { merchant, category, excludeId } = z
       .object({
         merchant: z.string().trim().min(1).max(200),
         category: categorySchema,
+        excludeId: z.string().min(1).max(100).optional(),
       })
       .parse({
         merchant: c.req.query("merchant"),
         category: c.req.query("category"),
+        excludeId: c.req.query("excludeId"),
       }),
     pattern = rulePattern(merchant);
   return c.json({
@@ -962,7 +965,7 @@ app.get("/api/rules/preview", async (c) => {
         pattern,
         category,
       )
-    ).length,
+    ).filter((id) => id !== excludeId).length,
   });
 });
 app.patch("/api/rules/:id", async (c) => {

@@ -535,13 +535,14 @@ describe("real SQLite ledger integration", () => {
       );
     await req("/transactions/" + chosen.id, "PATCH", { category: "Gifts" });
     await removePlaidRows(db, "u", ["m4"]);
-    const preview = async () =>
+    const preview = async (excludeId?: string) =>
       (await (
         await req(
           "/rules/preview?merchant=" +
             encodeURIComponent("Fresh Meat Factory") +
             "&category=" +
-            encodeURIComponent("Groceries"),
+            encodeURIComponent("Groceries") +
+            (excludeId ? "&excludeId=" + excludeId : ""),
         )
       ).json()) as { count: number; pattern: string };
     // The row being edited, the past row; not the user's own choice, the removed row or other merchants.
@@ -549,6 +550,12 @@ describe("real SQLite ledger integration", () => {
       pattern: "fresh meat factory",
       count: 2,
     });
+    // Leaving out the row being edited counts only the past rows.
+    expect(await preview(edited.id)).toEqual({
+      pattern: "fresh meat factory",
+      count: 1,
+    });
+    expect((await preview(foreign.id)).count).toBe(2);
     expect(
       (
         await req("/transactions/" + edited.id, "PATCH", {
