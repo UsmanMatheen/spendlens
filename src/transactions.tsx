@@ -40,7 +40,6 @@ import {
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
 import {
-  normalizeMerchant,
   reconcileEdit,
   ruleFits,
   typeCategory,
@@ -640,24 +639,16 @@ function TransactionForm({
     ruleCategory = watch("category");
   // How many past transactions a new rule would refile; asked again when merchant or category change.
   const rulePreview = useQuery({
-    queryKey: ["rule-preview", ruleMerchant, ruleCategory],
+    queryKey: ["rule-preview", ruleMerchant, ruleCategory, t?.id],
     queryFn: () =>
       api<{ pattern: string; count: number }>(
-        `/rules/preview?${new URLSearchParams({ merchant: ruleMerchant, category: ruleCategory })}`,
+        // excludeId leaves out the row being edited: saving makes it your own choice, so it is
+        // not one of the past rows the rule would refile.
+        `/rules/preview?${new URLSearchParams({ merchant: ruleMerchant, category: ruleCategory, ...(t ? { excludeId: t.id } : {}) })}`,
       ),
     enabled: !!t && learn && !!ruleMerchant,
   });
-  // The preview also counts the row being edited when a keyword or bank set its category. Saving
-  // makes that row the user's own choice, so it is not one of the "past" rows the rule refiles.
-  const selfCounted =
-    !!t &&
-    !!rulePreview.data &&
-    t.classificationSource !== "user" &&
-    normalizeMerchant(t.merchant).toLowerCase() === rulePreview.data.pattern &&
-    (t.category !== ruleCategory || t.classificationSource !== "rule");
-  const pastCount = learn
-    ? Math.max(0, (rulePreview.data?.count ?? 0) - (selfCounted ? 1 : 0))
-    : 0;
+  const pastCount = learn ? (rulePreview.data?.count ?? 0) : 0;
   // Transfers are your own money moving, so there is no share to split.
   const type = watch("type"),
     kind = flow(type),
