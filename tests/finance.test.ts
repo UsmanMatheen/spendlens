@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { cents, equalSplit, personalShare, ratio, sum } from "../shared/money";
+import {
+  cents,
+  equalSplit,
+  money,
+  personalShare,
+  ratio,
+  sum,
+} from "../shared/money";
 import {
   classify,
   duplicateCandidate,
@@ -69,6 +76,11 @@ describe("cent-safe ledger", () => {
     expect(() => cents("1e3")).toThrow();
     expect(() => cents("9999999999999999")).toThrow();
     expect(sum([100, 200, -30])).toBe(270);
+  });
+  it("formats negatives with a true minus sign, not a hyphen", () => {
+    expect(money(-550)).toBe("\u2212$5.50");
+    expect(money(123456)).toBe("$1,234.56");
+    expect(money(0)).toBe("$0.00");
   });
   it("allocates every remainder cent deterministically", () => {
     expect(equalSplit(1000, 3)).toEqual([334, 333, 333]);
