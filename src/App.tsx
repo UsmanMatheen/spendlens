@@ -340,15 +340,28 @@ export default function App() {
   useEffect(() => {
     if (session) void queryClient.invalidateQueries();
   }, [session]);
-  if (isPending) return <Loading />;
+  if (isPending)
+    return (
+      <main className="boot-state">
+        <Loading />
+      </main>
+    );
   if (!session) return <Auth />;
-  if (bootstrap.isPending) return <Loading />;
+  if (bootstrap.isPending)
+    return (
+      <main className="boot-state">
+        <Loading />
+      </main>
+    );
   if (bootstrap.error)
     return (
-      <ErrorState
-        error={bootstrap.error}
-        retry={() => void bootstrap.refetch()}
-      />
+      <main className="boot-state">
+        <ErrorState
+          error={bootstrap.error}
+          title="We couldn’t open your workspace"
+          retry={() => void bootstrap.refetch()}
+        />
+      </main>
     );
   if (!bootstrap.data) return null;
   const data = bootstrap.data,

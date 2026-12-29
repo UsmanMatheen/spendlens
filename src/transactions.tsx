@@ -27,8 +27,8 @@ import {
   Modal,
   Card,
   PageTitle,
-  Empty,
-  Loading,
+  EmptyState,
+  LoadingState,
   ErrorState,
 } from "./components";
 import {
@@ -323,10 +323,14 @@ export function Transactions({ review = false }: { review?: boolean }) {
             )}
           </>
         )}
-        {query.isLoading ? (
-          <Loading />
-        ) : query.error ? (
-          <ErrorState error={query.error} />
+        {query.error ? (
+          <ErrorState
+            error={query.error}
+            title="We couldn’t load your transactions"
+            retry={() => void query.refetch()}
+          />
+        ) : query.isLoading ? (
+          <LoadingState label="Loading transactions…" rows={6} />
         ) : query.data?.rows.length ? (
           <>
             <TransactionList
@@ -367,7 +371,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
             </div>
           </>
         ) : (
-          <Empty
+          <EmptyState
             title={
               review
                 ? "All caught up. A clearer picture."
@@ -379,7 +383,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
               : allDates
                 ? `No transactions match “${search}” on any date.`
                 : "Try another filter or add your first expense."}
-          </Empty>
+          </EmptyState>
         )}
       </Card>
     </>
@@ -427,10 +431,14 @@ export function TransactionEditor({
       }
       wide
     >
-      {id && query.isLoading ? (
-        <Loading />
-      ) : id && query.error ? (
-        <ErrorState error={query.error} />
+      {id && query.error ? (
+        <ErrorState
+          error={query.error}
+          title="We couldn’t load this transaction"
+          retry={() => void query.refetch()}
+        />
+      ) : id && query.isLoading ? (
+        <LoadingState label="Loading transaction…" rows={4} />
       ) : (
         <TransactionForm
           key={id ?? "new"}

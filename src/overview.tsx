@@ -30,7 +30,8 @@ import {
   PageTitle,
   Loading,
   ErrorState,
-  Empty,
+  EmptyState,
+  QueryState,
   CategoryIcon,
   Badge,
   useApp,
@@ -62,8 +63,11 @@ export default function Overview() {
       `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()}`,
     ),
   );
+  if (query.error)
+    return (
+      <ErrorState error={query.error} retry={() => void query.refetch()} />
+    );
   if (query.isLoading) return <Loading />;
-  if (query.error) return <ErrorState error={query.error} />;
   if (!query.data) return null;
   const a = query.data,
     positive = a.categories.filter((c) => c.amountCents > 0),
@@ -130,7 +134,7 @@ export default function Overview() {
       </div>
       {!bootstrap.accounts.length ? (
         <Card>
-          <Empty
+          <EmptyState
             title="Your picture starts with an account"
             action={
               <Link className="button" to="/accounts">
@@ -140,7 +144,7 @@ export default function Overview() {
           >
             Connect through Plaid, add a cash account, or import a statement to
             start seeing your spending.
-          </Empty>
+          </EmptyState>
         </Card>
       ) : (
         <>
@@ -408,13 +412,20 @@ export default function Overview() {
                 </Link>
               }
             >
-              {recent.data?.rows.length ? (
-                <TransactionList rows={recent.data.rows} compact />
-              ) : (
-                <Empty title="No transactions this month">
-                  Choose another month or add an expense.
-                </Empty>
-              )}
+              <QueryState
+                query={recent}
+                errorTitle="We couldn’t load recent activity"
+              >
+                {(page) =>
+                  page.rows.length ? (
+                    <TransactionList rows={page.rows} compact />
+                  ) : (
+                    <EmptyState title="No transactions this month">
+                      Choose another month or add an expense.
+                    </EmptyState>
+                  )
+                }
+              </QueryState>
             </Card>
             <Card title="A plan with breathing room" className="budget-summary">
               <div className="budget-status">

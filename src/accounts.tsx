@@ -15,7 +15,14 @@ import {
 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { send, useAction } from "./api";
-import { useApp, PageTitle, Card, Badge, Modal, Empty } from "./components";
+import {
+  useApp,
+  PageTitle,
+  Card,
+  Badge,
+  Modal,
+  EmptyState,
+} from "./components";
 import type { Account } from "../shared/types";
 import { toast } from "sonner";
 export function ConnectButton({
@@ -256,9 +263,9 @@ export default function Accounts() {
         </button>
       </div>
       {!bootstrap.accounts.length && (
-        <Empty title="Start with the accounts you use most">
+        <EmptyState title="Start with the accounts you use most">
           Connect your bank above, or add a manual account to get started today.
-        </Empty>
+        </EmptyState>
       )}
       <Modal
         open={adding}

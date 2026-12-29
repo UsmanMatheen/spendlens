@@ -13,7 +13,8 @@ import {
   Card,
   Badge,
   Confirm,
-  Empty,
+  EmptyState,
+  QueryState,
   CategoryOptions,
 } from "./components";
 import { useAction, useData, send } from "./api";
@@ -122,49 +123,53 @@ export default function SettingsPage() {
           Merchant rules apply before automatic classification. Your explicit
           corrections take priority.
         </p>
-        {rules.data?.length ? (
-          <div className="rules-list">
-            {rules.data.map((r) => (
-              <div key={r.id}>
-                <div>
-                  <strong>{r.merchant}</strong>
-                  <small>{r.pattern}</small>
-                </div>
-                <select
-                  aria-label={"Category for " + r.merchant}
-                  value={r.category}
-                  onChange={(e) =>
-                    update.mutate({ id: r.id, category: e.target.value })
-                  }
-                >
-                  <CategoryOptions />
-                </select>
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={r.active}
-                    onChange={(e) =>
-                      update.mutate({ id: r.id, active: e.target.checked })
-                    }
-                  />
-                  Active
-                </label>
-                <button
-                  className="icon-button"
-                  aria-label={"Delete rule for " + r.merchant}
-                  onClick={() => setDeleting(r.id)}
-                >
-                  <Trash2 size={16} />
-                </button>
+        <QueryState query={rules} errorTitle="We couldn’t load your rules">
+          {(list) =>
+            list.length ? (
+              <div className="rules-list">
+                {list.map((r) => (
+                  <div key={r.id}>
+                    <div>
+                      <strong>{r.merchant}</strong>
+                      <small>{r.pattern}</small>
+                    </div>
+                    <select
+                      aria-label={"Category for " + r.merchant}
+                      value={r.category}
+                      onChange={(e) =>
+                        update.mutate({ id: r.id, category: e.target.value })
+                      }
+                    >
+                      <CategoryOptions />
+                    </select>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={r.active}
+                        onChange={(e) =>
+                          update.mutate({ id: r.id, active: e.target.checked })
+                        }
+                      />
+                      Active
+                    </label>
+                    <button
+                      className="icon-button"
+                      aria-label={"Delete rule for " + r.merchant}
+                      onClick={() => setDeleting(r.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : (
-          <Empty title="Your preferences make this smarter">
-            Choose “Always use this category” when reviewing a transaction to
-            teach your ledger.
-          </Empty>
-        )}
+            ) : (
+              <EmptyState title="Your preferences make this smarter">
+                Choose “Always use this category” when reviewing a transaction
+                to teach your ledger.
+              </EmptyState>
+            )
+          }
+        </QueryState>
       </Card>
       <Card title="Connection & AI diagnostics" action={<Activity size={19} />}>
         <div className="diagnostics-grid">

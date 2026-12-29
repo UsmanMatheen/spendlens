@@ -19,7 +19,8 @@ import {
   Card,
   useApp,
   Badge,
-  Empty,
+  EmptyState,
+  QueryState,
   Modal,
   Confirm,
   sourceLabels,
@@ -488,54 +489,69 @@ export default function Imports() {
       )}
       <Card
         title="Your import history"
-        action={<Badge>{history.data?.length ?? 0} imports</Badge>}
+        action={
+          history.data && (
+            <Badge>{`${history.data.length} import${history.data.length === 1 ? "" : "s"}`}</Badge>
+          )
+        }
       >
-        {history.data?.length ? (
-          <div className="import-history">
-            {history.data.map((i) => (
-              <div key={i.id}>
-                <span className="document-icon">
-                  <FileText size={20} />
-                </span>
-                <button
-                  className="import-name"
-                  onClick={async () => {
-                    const item = await api<ImportRecord>("/imports/" + i.id);
-                    if (item.status === "committed") setReport(item);
-                    else
-                      setPreview({
-                        id: item.id,
-                        duplicateFile: false,
-                        rows: item.rows ?? [],
-                        report: item.report,
-                      });
-                  }}
-                >
-                  <strong>{i.filename}</strong>
-                  <small>
-                    {new Date(i.createdAt).toLocaleDateString()} ·{" "}
-                    {i.report.detected} transactions · {i.report.matched}{" "}
-                    matched
-                  </small>
-                </button>
-                <Badge tone={i.status === "committed" ? "green" : "amber"}>
-                  {i.status === "committed" ? "Imported" : "Needs confirmation"}
-                </Badge>
-                <button
-                  className="icon-button"
-                  aria-label={"Delete " + i.filename}
-                  onClick={() => setDeleting(i.id)}
-                >
-                  <Trash2 size={16} />
-                </button>
+        <QueryState
+          query={history}
+          errorTitle="We couldn’t load your import history"
+        >
+          {(imports) =>
+            imports.length ? (
+              <div className="import-history">
+                {imports.map((i) => (
+                  <div key={i.id}>
+                    <span className="document-icon">
+                      <FileText size={20} />
+                    </span>
+                    <button
+                      className="import-name"
+                      onClick={async () => {
+                        const item = await api<ImportRecord>(
+                          "/imports/" + i.id,
+                        );
+                        if (item.status === "committed") setReport(item);
+                        else
+                          setPreview({
+                            id: item.id,
+                            duplicateFile: false,
+                            rows: item.rows ?? [],
+                            report: item.report,
+                          });
+                      }}
+                    >
+                      <strong>{i.filename}</strong>
+                      <small>
+                        {new Date(i.createdAt).toLocaleDateString()} ·{" "}
+                        {i.report.detected} transactions · {i.report.matched}{" "}
+                        matched
+                      </small>
+                    </button>
+                    <Badge tone={i.status === "committed" ? "green" : "amber"}>
+                      {i.status === "committed"
+                        ? "Imported"
+                        : "Needs confirmation"}
+                    </Badge>
+                    <button
+                      className="icon-button"
+                      aria-label={"Delete " + i.filename}
+                      onClick={() => setDeleting(i.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : (
-          <Empty title="A clean slate for your statements">
-            Your imports and reconciliation reports will be saved here.
-          </Empty>
-        )}
+            ) : (
+              <EmptyState title="A clean slate for your statements">
+                Your imports and reconciliation reports will be saved here.
+              </EmptyState>
+            )
+          }
+        </QueryState>
       </Card>
       <Modal
         open={!!preview}

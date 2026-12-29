@@ -11,7 +11,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   SearchX,
-  LoaderCircle,
+  RotateCw,
   AlertCircle,
   Wallet,
   ShoppingBasket,
@@ -247,7 +247,9 @@ export function Metric({
   );
 }
 /** The categorical chart palette, as theme tokens from styles.css. */
-export const chartColors = [1, 2, 3, 4, 5, 6, 7].map((n) => `var(--chart-${n})`);
+export const chartColors = [1, 2, 3, 4, 5, 6, 7].map(
+  (n) => `var(--chart-${n})`,
+);
 /** Axis tick text for every chart: muted, and never below the 12px type floor. */
 export const chartTick = { fill: "var(--muted)", fontSize: 12 };
 /** Chart axis money: whole dollars with a real minus sign before the $ ("−$130", not "$-130"). */
@@ -308,53 +310,136 @@ export function Progress({
     </div>
   );
 }
-export function Empty({
+/**
+ * The one empty state: an icon, a short title, an optional explanation and an optional action.
+ * Use it wherever a list, chart or section has nothing to show yet.
+ */
+export function EmptyState({
   title,
   children,
   action,
+  icon: Icon = SearchX,
 }: {
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  icon?: LucideIcon;
 }) {
   return (
     <div className="empty">
-      <div className="empty-icon">
-        <SearchX size={27} />
+      <div className="empty-icon" aria-hidden="true">
+        <Icon size={24} />
       </div>
       <h3>{title}</h3>
-      <p>{children}</p>
+      {children && <p>{children}</p>}
       {action}
     </div>
   );
 }
-export function Loading() {
+/**
+ * The one loading state: skeleton blocks shaped like the content on the way, announced once to
+ * screen readers. `page` stands in for a whole screen, `section` for a list inside a card.
+ */
+export function LoadingState({
+  label = "Loading…",
+  variant = "section",
+  rows = 3,
+}: {
+  label?: string;
+  variant?: "page" | "section";
+  rows?: number;
+}) {
   return (
-    <div className="loading" role="status">
-      <LoaderCircle className="spin" size={25} />
-      <span>Bringing things into focus…</span>
+    <div
+      className={"loading-state " + variant}
+      role="status"
+      aria-live="polite"
+    >
+      <span className="sr-only">{label}</span>
+      {variant === "page" && (
+        <div className="skeleton-cards" aria-hidden="true">
+          {[0, 1, 2, 3].map((i) => (
+            <div className="skeleton-card" key={i}>
+              <span className="skeleton line short" />
+              <span className="skeleton line figure" />
+              <span className="skeleton line" />
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="skeleton-rows" aria-hidden="true">
+        {Array.from({ length: rows }, (_, i) => (
+          <div className="skeleton-row" key={i}>
+            <span className="skeleton dot" />
+            <span className="skeleton line" />
+            <span className="skeleton line short" />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
+/** Full-screen loading, for app start and lazy screens. */
+export function Loading() {
+  return <LoadingState variant="page" label="Loading SpendLens…" rows={4} />;
+}
+/** The one error state: what failed, the reason, and a way to try again. */
 export function ErrorState({
   error,
   retry,
+  title = "We couldn’t load this view",
 }: {
   error: Error;
   retry?: () => void;
+  title?: string;
 }) {
   return (
     <div className="error-state" role="alert">
-      <AlertCircle />
-      <h3>We couldn’t load this view</h3>
-      <p>{error.message}</p>
+      <div className="empty-icon error" aria-hidden="true">
+        <AlertCircle size={24} />
+      </div>
+      <h3>{title}</h3>
+      <p>{error.message || "Something went wrong. Please try again."}</p>
       {retry && (
         <button className="button secondary" onClick={retry}>
+          <RotateCw size={16} />
           Try again
         </button>
       )}
     </div>
   );
+}
+/**
+ * Renders a query's loading and error states the same way everywhere, and its data once it
+ * arrives. Errors offer a retry that refetches only this query.
+ */
+export function QueryState<T>({
+  query,
+  children,
+  loading,
+  errorTitle,
+}: {
+  query: {
+    data: T | undefined;
+    error: Error | null;
+    isPending: boolean;
+    refetch: () => unknown;
+  };
+  children: (data: T) => ReactNode;
+  loading?: ReactNode;
+  errorTitle?: string;
+}) {
+  if (query.error)
+    return (
+      <ErrorState
+        error={query.error}
+        title={errorTitle}
+        retry={() => void query.refetch()}
+      />
+    );
+  if (query.isPending || query.data === undefined)
+    return <>{loading ?? <LoadingState />}</>;
+  return <>{children(query.data)}</>;
 }
 export function Badge({
   children,

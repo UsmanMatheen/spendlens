@@ -33,8 +33,10 @@ import {
   Progress,
   Badge,
   Modal,
-  Empty,
+  EmptyState,
   Loading,
+  LoadingState,
+  QueryState,
   ErrorState,
   CategoryIcon,
   Confirm,
@@ -77,8 +79,9 @@ export function Budgets() {
     (id: string) => send("/budgets/" + id, {}, "DELETE"),
     "Budget deleted",
   );
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const data = a.data,
     budgets = bootstrap.budgets.filter(
@@ -341,9 +344,9 @@ export function Budgets() {
       >
         <div className="modal-body">
           {data.historyDays < 60 ? (
-            <Empty title="A little more history will help">
+            <EmptyState title="A little more history will help">
               Import at least two months for useful suggestions.
-            </Empty>
+            </EmptyState>
           ) : (
             data.categories
               .filter((c) => c.historicalMedianCents > 0)
@@ -414,40 +417,44 @@ function Goals() {
         </button>
       }
     >
-      {goals.data?.filter((g) => g.month === month).length ? (
-        goals.data
-          .filter((g) => g.month === month)
-          .map((g) => {
-            const spent =
-              g.category === "Overall"
-                ? (a.data?.personalCents ?? 0)
-                : (a.data?.categories.find((c) => c.category === g.category)
-                    ?.amountCents ?? 0);
-            return (
-              <div className="goal-row" key={g.id}>
-                <div>
-                  <strong>{g.name}</strong>
-                  <small>
-                    {money(spent)} of {money(g.targetCents)} spending limit
-                  </small>
-                  <Progress value={spent} max={g.targetCents} />
-                </div>
-                <button
-                  className="icon-button"
-                  aria-label={"Delete goal " + g.name}
-                  onClick={() => remove.mutate(g.id)}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            );
-          })
-      ) : (
-        <p className="quiet-note">
-          Set a category or overall spending limit that you want to keep in
-          view.
-        </p>
-      )}
+      <QueryState query={goals} loading={<LoadingState rows={2} />}>
+        {(all) =>
+          all.some((g) => g.month === month) ? (
+            all
+              .filter((g) => g.month === month)
+              .map((g) => {
+                const spent =
+                  g.category === "Overall"
+                    ? (a.data?.personalCents ?? 0)
+                    : (a.data?.categories.find((c) => c.category === g.category)
+                        ?.amountCents ?? 0);
+                return (
+                  <div className="goal-row" key={g.id}>
+                    <div>
+                      <strong>{g.name}</strong>
+                      <small>
+                        {money(spent)} of {money(g.targetCents)} spending limit
+                      </small>
+                      <Progress value={spent} max={g.targetCents} />
+                    </div>
+                    <button
+                      className="icon-button"
+                      aria-label={"Delete goal " + g.name}
+                      onClick={() => remove.mutate(g.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                );
+              })
+          ) : (
+            <EmptyState title="No goals this month">
+              Set a category or overall spending limit that you want to keep in
+              view.
+            </EmptyState>
+          )
+        }
+      </QueryState>
       <Modal
         open={open}
         onClose={() => setOpen(false)}
@@ -507,8 +514,9 @@ export function Insights() {
     () => send<NonNullable<typeof result>>("/query", { question }),
     "",
   );
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const d = a.data;
   return (
@@ -729,10 +737,10 @@ export function Insights() {
               </button>
             ))
           ) : (
-            <Empty title="No unusual amounts detected">
+            <EmptyState title="No unusual amounts detected">
               We compare purchases with category medians and their normal
               variation.
-            </Empty>
+            </EmptyState>
           )}
         </Card>
         <Card title="Still fits this month">
@@ -766,10 +774,10 @@ export function Insights() {
               </details>
             ))
           ) : (
-            <Empty title="A plan grows with your history">
+            <EmptyState title="A plan grows with your history">
               Set a budget and import previous months for grounded
               recommendations.
-            </Empty>
+            </EmptyState>
           )}
         </Card>
       </div>
@@ -795,8 +803,9 @@ export function Insights() {
 }
 export function Recurring() {
   const a = useAnalytics();
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const d = a.data,
     monthly = sum(
@@ -875,10 +884,10 @@ export function Recurring() {
             ))}
           </div>
         ) : (
-          <Empty title="Patterns need a little history">
+          <EmptyState title="Patterns need a little history">
             Import previous months or mark known bills as recurring in their
             transaction details.
-          </Empty>
+          </EmptyState>
         )}
       </Card>
       <div className="notice">
@@ -898,8 +907,9 @@ export function Reports() {
     () => send("/snapshots", { month }),
     "Month finalized",
   );
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const d = a.data;
   return (
@@ -1027,10 +1037,7 @@ export function Reports() {
                 tick={chartTick}
                 tickFormatter={(v) => v.slice(5)}
               />
-              <YAxis
-                tickFormatter={(v) => axisMoney(v)}
-                tick={chartTick}
-              />
+              <YAxis tickFormatter={(v) => axisMoney(v)} tick={chartTick} />
               <Tooltip formatter={(v) => money(Number(v))} />
               <Bar
                 dataKey="amountCents"
@@ -1148,6 +1155,9 @@ export function Shared() {
         .filter((p) => !p.settled && p.direction === "i_owe")
         .map((p) => p.amountCents) ?? [],
     );
+  if (data.error)
+    return <ErrorState error={data.error} retry={() => void data.refetch()} />;
+  if (data.isPending) return <Loading />;
   return (
     <>
       <PageTitle
@@ -1223,9 +1233,9 @@ export function Shared() {
             </div>
           ))
         ) : (
-          <Empty title="Money feels better when it’s clear">
+          <EmptyState title="Money feels better when it’s clear">
             Add your roommate, partner, or a friend to track shared expenses.
-          </Empty>
+          </EmptyState>
         )}
       </Card>
       <Modal open={adding} onClose={() => setAdding(false)} title="Add someone">
