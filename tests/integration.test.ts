@@ -331,6 +331,113 @@ describe("real SQLite ledger integration", () => {
     expect(bulk.status).toBe(400);
     expect((await ownTransaction(db, "u", other.id)).type).toBe("expense");
   });
+  it("applies the edit's category and type rules when adding a transaction by hand", async () => {
+    const db = database(env.DB),
+      add = async (body: Record<string, unknown>) => {
+        const res = await req("/transactions", "POST", {
+          accountId: "a",
+          date: "2026-09-18",
+          description: "Hand added",
+          amountCents: 1200,
+          ...body,
+        });
+        return {
+          status: res.status,
+          body: (await res.json()) as { id: string; error?: string },
+        };
+      };
+    const goingOutRefund = await add({ type: "refund", direction: "debit" });
+    expect(goingOutRefund.status).toBe(400);
+    expect(goingOutRefund.body.error).toMatch(/money going out/);
+    const comingInExpense = await add({ type: "expense", direction: "credit" });
+    expect(comingInExpense.status).toBe(400);
+    expect(comingInExpense.body.error).toMatch(/money coming in/);
+    const salaryAsGroceries = await add({
+      category: "Groceries",
+      direction: "credit",
+    });
+    expect(salaryAsGroceries.status).toBe(400);
+    expect(salaryAsGroceries.body.error).toMatch(
+      /change the type to Refund first/,
+    );
+    const contradiction = await add({ type: "expense", category: "Income" });
+    expect(contradiction.status).toBe(400);
+    expect(contradiction.body.error).toMatch(/Income doesn't go with/);
+    const transferAsCoffee = await add({
+      type: "internal_transfer",
+      category: "Coffee",
+    });
+    expect(transferAsCoffee.status).toBe(400);
+    expect(transferAsCoffee.body.error).toMatch(/Coffee doesn't go with/);
+    expect(await db.select().from(s.transactions)).toHaveLength(0);
+    // Choosing Income moves the type, as on edit (money going out is an income reversal).
+    const reversal = await add({ category: "Income", direction: "debit" });
+    expect(reversal.status).toBe(201);
+    expect(await ownTransaction(db, "u", reversal.body.id)).toMatchObject({
+      type: "income",
+      category: "Income",
+      classificationSource: "user",
+    });
+    const refund = await add({
+      type: "refund",
+      direction: "credit",
+      category: "Groceries",
+      description: "Corner store refund",
+    });
+    expect(refund.status).toBe(201);
+    expect(await ownTransaction(db, "u", refund.body.id)).toMatchObject({
+      type: "refund",
+      category: "Groceries",
+    });
+    // Without a category, the merchant still decides.
+    const coffee = await add({ type: "expense", description: "STARBUCKS 9" });
+    expect((await ownTransaction(db, "u", coffee.body.id)).category).toBe(
+      "Coffee",
+    );
+  });
+  it("keeps a hand-added refund out of review once it has a category", async () => {
+    const db = database(env.DB),
+      add = async (body: Record<string, unknown>) => {
+        const res = await req("/transactions", "POST", {
+          accountId: "a",
+          date: "2026-09-18",
+          amountCents: 1200,
+          direction: "credit",
+          ...body,
+        });
+        expect(res.status).toBe(201);
+        return ownTransaction(
+          db,
+          "u",
+          ((await res.json()) as { id: string }).id,
+        );
+      };
+    // You chose the category, and no purchase matches: nothing to confirm.
+    expect(
+      await add({
+        description: "Neighborhood market",
+        type: "refund",
+        category: "Groceries",
+      }),
+    ).toMatchObject({ type: "refund", category: "Groceries", review: false });
+    expect(
+      await add({
+        description: "Office lunch payback",
+        type: "reimbursement",
+        category: "Restaurants",
+      }),
+    ).toMatchObject({ type: "reimbursement", review: false });
+    // A credit on a card is a refund; its merchant resolves the category.
+    expect(await add({ description: "STARBUCKS STORE 1001" })).toMatchObject({
+      type: "refund",
+      category: "Coffee",
+      review: false,
+    });
+    // With no category at all it still asks.
+    expect(
+      await add({ description: "Mystery credit", type: "refund" }),
+    ).toMatchObject({ category: "Other", review: true });
+  });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);
     const first = await ingest(
@@ -428,13 +535,14 @@ describe("real SQLite ledger integration", () => {
       );
     await req("/transactions/" + chosen.id, "PATCH", { category: "Gifts" });
     await removePlaidRows(db, "u", ["m4"]);
-    const preview = async () =>
+    const preview = async (excludeId?: string) =>
       (await (
         await req(
           "/rules/preview?merchant=" +
             encodeURIComponent("Fresh Meat Factory") +
             "&category=" +
-            encodeURIComponent("Groceries"),
+            encodeURIComponent("Groceries") +
+            (excludeId ? "&excludeId=" + excludeId : ""),
         )
       ).json()) as { count: number; pattern: string };
     // The row being edited, the past row; not the user's own choice, the removed row or other merchants.
@@ -442,6 +550,12 @@ describe("real SQLite ledger integration", () => {
       pattern: "fresh meat factory",
       count: 2,
     });
+    // Leaving out the row being edited counts only the past rows.
+    expect(await preview(edited.id)).toEqual({
+      pattern: "fresh meat factory",
+      count: 1,
+    });
+    expect((await preview(foreign.id)).count).toBe(2);
     expect(
       (
         await req("/transactions/" + edited.id, "PATCH", {

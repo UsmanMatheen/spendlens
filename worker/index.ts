@@ -39,7 +39,7 @@ import {
   spendingCategorySchema,
 } from "../shared/types";
 import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
-import { reconcileEdit } from "../shared/ledger";
+import { reconcileCreate, reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -375,6 +375,15 @@ app.post("/api/transactions", async (c) => {
     sourceId: undefined,
     confidence: 1,
   });
+  // The same category and type rules as an edit, with the same refusals (reconcileCreate).
+  const coherent = reconcileCreate(input.direction, {
+    type: input.type,
+    category: input.category,
+  });
+  if ("error" in coherent)
+    throw new HTTPException(400, { message: coherent.error });
+  input.type = coherent.type;
+  input.category = coherent.category as typeof input.category;
   const result = await ingest(database(c.env.DB), c.get("userId"), input);
   return c.json(result, 201);
 });
@@ -933,15 +942,18 @@ app.get("/api/rules", async (c) =>
   ),
 );
 // How many past rows a "remember this" rule would refile, so the client can offer it before saving.
+// `excludeId` leaves out the row being edited, which the edit itself files as your choice.
 app.get("/api/rules/preview", async (c) => {
-  const { merchant, category } = z
+  const { merchant, category, excludeId } = z
       .object({
         merchant: z.string().trim().min(1).max(200),
         category: categorySchema,
+        excludeId: z.string().min(1).max(100).optional(),
       })
       .parse({
         merchant: c.req.query("merchant"),
         category: c.req.query("category"),
+        excludeId: c.req.query("excludeId"),
       }),
     pattern = rulePattern(merchant);
   return c.json({
@@ -953,7 +965,7 @@ app.get("/api/rules/preview", async (c) => {
         pattern,
         category,
       )
-    ).length,
+    ).filter((id) => id !== excludeId).length,
   });
 });
 app.patch("/api/rules/:id", async (c) => {

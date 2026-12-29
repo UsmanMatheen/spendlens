@@ -18,7 +18,7 @@ import {
 } from "./store";
 import { transactionInput, sourceSchema } from "../shared/types";
 import {
-  classify,
+  classifyOnAccount,
   duplicateCandidate,
   normalizeMerchant,
 } from "../shared/ledger";
@@ -117,14 +117,7 @@ export function registerImports(app: App) {
     // The category commit would give, without AI. Kept apart from `category`, which means the
     // user's own choice: rows sent back to commit must not pin a prediction as a user decision.
     const predict = (row: (typeof rows)[number]) => {
-      let result = classify(row, rules);
-      if (
-        !row.type &&
-        row.direction === "credit" &&
-        account.type === "credit" &&
-        result.type === "income"
-      )
-        result = classify({ ...row, type: "refund" }, rules);
+      const result = classifyOnAccount(row, rules, account.type);
       return {
         category: result.category,
         classificationSource: result.classificationSource,
