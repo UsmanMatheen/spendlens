@@ -9,6 +9,7 @@ export default ts.config(
       "migrations/**",
       "playwright-report/**",
       "test-results/**",
+      ".claude/**",
     ],
   },
   js.configs.recommended,
