@@ -1123,7 +1123,7 @@ export function Reports() {
       <PageTitle
         eyebrow="YOUR MONTH, WITH PERSPECTIVE"
         title="A story worth understanding."
-        description={`Your ${new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric" })} spending report. Through ${d.through}.`}
+        description={`Your ${new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric" })} spending report. Through ${new Date(d.through + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`}
         action={
           <div className="button-group no-print">
             <button className="button secondary" onClick={() => window.print()}>

@@ -259,11 +259,20 @@ export function comparedWithLastMonth(
   changeBps: number | null,
   previousCents: number,
 ) {
-  if (changeBps !== null) return `${(changeBps / 100).toFixed(1)}% vs previous`;
+  if (changeBps !== null) return `${signedPercent(changeBps)} vs previous`;
   return previousCents > 0
-    ? `${money(previousCents)} same days last month`
+    ? `vs ${money(previousCents)} same days last month`
     : "Not enough history to compare";
 }
+/**
+ * A change in basis points as a signed percent with one decimal and a true minus sign
+ * (U+2212): "+4.2%", "−21.5%", "0.0%". The same rule `money` follows for negatives.
+ */
+export const signedPercent = (bps: number) => {
+  const shown = (Math.abs(bps) / 100).toFixed(1);
+  if (shown === "0.0") return "0.0%";
+  return (bps < 0 ? "\u2212" : "+") + shown + "%";
+};
 /** A count with its noun in the right number: "1 purchase", "3 purchases". */
 export const countOf = (n: number, one: string, many = one + "s") =>
   `${n} ${n === 1 ? one : many}`;
