@@ -15,7 +15,13 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <BrowserRouter>
           <MotionConfig reducedMotion="user">
             <App />
-            <Toaster richColors position="bottom-right" />
+            {/* Every toast dismisses itself (hovering pauses it) and can be closed by hand. */}
+            <Toaster
+              richColors
+              closeButton
+              duration={5000}
+              position="bottom-right"
+            />
           </MotionConfig>
         </BrowserRouter>
       </QueryClientProvider>

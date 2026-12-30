@@ -39,11 +39,7 @@ import {
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
-import {
-  reconcileEdit,
-  ruleFits,
-  typeCategory,
-} from "../shared/ledger";
+import { reconcileEdit, ruleFits, typeCategory } from "../shared/ledger";
 // Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
 const plaidPrimaries = [
   "GOVERNMENT_AND_NON_PROFIT",
@@ -566,63 +562,68 @@ function TransactionForm({
   const previousType = useRef<Transaction["type"]>(t?.type ?? "expense");
   // Which of type and category the person chose themselves; the other one may follow it.
   const userSet = useRef({ type: false, category: false });
-  const action = useAction(async (data: FormValues) => {
-    const amount = cents(data.amount);
-    if (amount < 0)
-      throw new Error(
-        "Enter a positive amount and choose the transaction type.",
-      );
-    const split = makeSplit(data.splitMode, data.splitValue);
-    personalShare(amount, split);
-    const common = {
-      merchant: data.merchant,
-      amountCents: amount,
-      date: data.date,
-      accountId: data.accountId,
-      // On an edit, a category the user left alone is not sent, so the row keeps where it came
-      // from (a rule, the bank, the transaction type) instead of becoming the user's choice.
-      ...(!t || dirtyFields.category ? { category: data.category } : {}),
-      type: data.type,
-      notes: data.notes,
-      tags: data.tags
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
-      split,
-      learn: data.learn,
-      // Only with a rule, and only when there are past rows to refile (the API rejects it alone).
-      ...(data.learn && data.applyToPast && pastCount > 0
-        ? { applyToPast: true }
-        : {}),
-      excluded: data.excluded,
-      recurring: data.recurring,
-      // "Save & confirm" on a row in review is the confirmation, even when nothing else changed.
-      ...(t?.review ? { review: false } : {}),
-      ...(data.refundPurchaseId
-        ? { refundPurchaseId: data.refundPurchaseId }
-        : {}),
-    };
-    if (t)
-      return send<{ appliedToPast?: number }>(
-        "/transactions/" + t.id,
-        common,
+  const action = useAction(
+    async (data: FormValues) => {
+      const amount = cents(data.amount);
+      if (amount < 0)
+        throw new Error(
+          "Enter a positive amount and choose the transaction type.",
+        );
+      const split = makeSplit(data.splitMode, data.splitValue);
+      personalShare(amount, split);
+      const common = {
+        merchant: data.merchant,
+        amountCents: amount,
+        date: data.date,
+        accountId: data.accountId,
+        // On an edit, a category the user left alone is not sent, so the row keeps where it came
+        // from (a rule, the bank, the transaction type) instead of becoming the user's choice.
+        ...(!t || dirtyFields.category ? { category: data.category } : {}),
+        type: data.type,
+        notes: data.notes,
+        tags: data.tags
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+        split,
+        learn: data.learn,
+        // Only with a rule, and only when there are past rows to refile (the API rejects it alone).
+        ...(data.learn && data.applyToPast && pastCount > 0
+          ? { applyToPast: true }
+          : {}),
+        excluded: data.excluded,
+        recurring: data.recurring,
+        // "Save & confirm" on a row in review is the confirmation, even when nothing else changed.
+        ...(t?.review ? { review: false } : {}),
+        ...(data.refundPurchaseId
+          ? { refundPurchaseId: data.refundPurchaseId }
+          : {}),
+      };
+      if (t)
+        return send<{ appliedToPast?: number }>(
+          "/transactions/" + t.id,
+          common,
+          "PATCH",
+        );
+      const result = await send<{ id: string }>("/transactions", {
+        ...common,
+        description: data.description || data.merchant,
+        direction: ["income", "refund", "reward", "reimbursement"].includes(
+          data.type,
+        )
+          ? "credit"
+          : "debit",
+      });
+      return send(
+        "/transactions/" + result.id,
+        { split, excluded: data.excluded, recurring: data.recurring },
         "PATCH",
       );
-    const result = await send<{ id: string }>("/transactions", {
-      ...common,
-      description: data.description || data.merchant,
-      direction: ["income", "refund", "reward", "reimbursement"].includes(
-        data.type,
-      )
-        ? "credit"
-        : "debit",
-    });
-    return send(
-      "/transactions/" + result.id,
-      { split, excluded: data.excluded, recurring: data.recurring },
-      "PATCH",
-    );
-  }, "");
+      // The dialog shows a refusal inline, next to the fields it is about; no toast as well.
+    },
+    "",
+    { inlineError: true },
+  );
   const merge = useAction(
     () => send("/transactions/" + t?.id + "/merge", { targetId: mergeId }),
     "Duplicate merged",

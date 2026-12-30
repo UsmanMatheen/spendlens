@@ -59,9 +59,14 @@ export function useReviewCount(enabled = true) {
   return useData<TransactionPage>("/transactions?review=true&size=1", enabled)
     .data?.count;
 }
+/**
+ * A mutation that refreshes every query when it succeeds and says so in a toast. A failure is
+ * a toast too, unless the caller shows it inline (`inlineError`): one error, in one place.
+ */
 export function useAction<TInput = void, TOutput = unknown>(
   fn: (input: TInput) => Promise<TOutput>,
   message = "Saved",
+  { inlineError = false }: { inlineError?: boolean } = {},
 ) {
   const cache = useQueryClient();
   return useMutation({
@@ -70,7 +75,9 @@ export function useAction<TInput = void, TOutput = unknown>(
       await cache.invalidateQueries();
       if (message) toast.success(message);
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => {
+      if (!inlineError) toast.error(e.message);
+    },
   });
 }
 export interface Bootstrap {
