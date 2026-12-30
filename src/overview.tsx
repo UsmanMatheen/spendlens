@@ -181,7 +181,7 @@ export default function Overview() {
                   <AreaChart
                     data={trend}
                     // Room on the right so the last day label ("Dec 31") is not cut off.
-                    margin={{ top: 15, right: 24, left: -14, bottom: 0 }}
+                    margin={{ top: 15, right: 24, left: 0, bottom: 0 }}
                   >
                     <defs>
                       <linearGradient
@@ -227,6 +227,10 @@ export default function Overview() {
                       ticks={yTicks}
                       domain={[0, yTicks[yTicks.length - 1]]}
                       interval={0}
+                      // As wide as the longest label ($2,000), so it is never cut off.
+                      width={
+                        axisMoney(yTicks[yTicks.length - 1]).length * 7 + 12
+                      }
                     />
                     <Tooltip
                       formatter={(value, _name, item) => {
