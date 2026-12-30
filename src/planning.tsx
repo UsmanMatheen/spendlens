@@ -45,6 +45,7 @@ import {
   compactMoney,
   MoneyBarTooltip,
   NetRefund,
+  comparedWithLastMonth,
   countOf,
   chartColors,
   chartTick,
@@ -1151,9 +1152,7 @@ export function Reports() {
                   <strong>{money(c.amountCents)}</strong>
                   <NetRefund cents={c.netRefundCents} />
                   <small>
-                    {c.changeBps === null
-                      ? "Not enough history to compare"
-                      : `${(c.changeBps / 100).toFixed(1)}% vs previous`}
+                    {comparedWithLastMonth(c.changeBps, c.previousCents)}
                   </small>
                 </div>
               ))}

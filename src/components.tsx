@@ -250,6 +250,20 @@ export function Metric({
     </div>
   );
 }
+/**
+ * How an amount compares with the same days last month. The server leaves `changeBps` null
+ * when last month's base is too small for a fair percentage; the amount is still shown then,
+ * and "Not enough history" is kept for when there was nothing last month at all.
+ */
+export function comparedWithLastMonth(
+  changeBps: number | null,
+  previousCents: number,
+) {
+  if (changeBps !== null) return `${(changeBps / 100).toFixed(1)}% vs previous`;
+  return previousCents > 0
+    ? `${money(previousCents)} same days last month`
+    : "Not enough history to compare";
+}
 /** A count with its noun in the right number: "1 purchase", "3 purchases". */
 export const countOf = (n: number, one: string, many = one + "s") =>
   `${n} ${n === 1 ? one : many}`;

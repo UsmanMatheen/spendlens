@@ -40,6 +40,7 @@ import {
   chartTick,
   moneyTicks,
   NetRefund,
+  comparedWithLastMonth,
 } from "./components";
 import { money } from "../shared/money";
 import type { Analytics } from "../shared/analytics";
@@ -117,7 +118,7 @@ export default function Overview() {
           change={a.changeBps}
           detail={
             a.changeBps === null
-              ? "Not enough history to compare"
+              ? comparedWithLastMonth(null, a.previousCents)
               : "vs. last month, same period"
           }
           note={<NetRefund cents={a.netRefundCents} />}
