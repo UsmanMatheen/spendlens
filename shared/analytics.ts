@@ -491,6 +491,14 @@ export function analyze(
     grossCents: gross,
     netRefundCents: personalTotals.netRefundCents,
     grossNetRefundCents: grossTotals.netRefundCents,
+    // Statement amounts before refunds, and the refunds, so that
+    // grossPurchasesCents − grossRefundCents = grossCents − grossNetRefundCents.
+    grossPurchasesCents: sum(
+      current.map((t) => Math.max(0, spend(t, false, includePending))),
+    ),
+    grossRefundCents: sum(
+      current.map((t) => Math.max(0, -spend(t, false, includePending))),
+    ),
     previousCents: previousSpend,
     changeBps: changeBps(personal, previousSpend),
     pendingCents: pending,

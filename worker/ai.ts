@@ -148,7 +148,7 @@ export class WorkersAIProvider implements AIProvider {
   parseFinancialQuery(question: string, today: string) {
     return this.structured(
       "query",
-      `Today: ${today}. Parse the question as a filter, never answer it. Categories: ${JSON.stringify(categories)}. Schema {intent:"list|aggregate|compare",metric:"personal|gross",from:"YYYY-MM-DD",to:"YYYY-MM-DD",category?:"category",merchant?:"string",minCents?:integer,tag?:"string"}. User data: ${JSON.stringify(question)}`,
+      `Today: ${today}. Parse the question as a filter, never answer it. Categories: ${JSON.stringify(categories)}. Schema {intent:"list|aggregate|compare",metric:"personal|gross",from:"YYYY-MM-DD",to:"YYYY-MM-DD",category?:"category",merchant?:"string",minCents?:integer,tag?:"string",charges?:boolean,sort?:"date|amount"}. charges is true only when the question asks about charges or purchases (money out, never refunds); sort is "amount" for largest or biggest. User data: ${JSON.stringify(question)}`,
       querySchema,
     );
   }
