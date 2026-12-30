@@ -250,6 +250,9 @@ export function Metric({
     </div>
   );
 }
+/** A count with its noun in the right number: "1 purchase", "3 purchases". */
+export const countOf = (n: number, one: string, many = one + "s") =>
+  `${n} ${n === 1 ? one : many}`;
 /**
  * Refunds beyond what was spent (spending floors at $0, so the excess is reported beside it),
  * in the money-in style. Nothing when there is none.

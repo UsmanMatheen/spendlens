@@ -45,6 +45,7 @@ import {
   compactMoney,
   MoneyBarTooltip,
   NetRefund,
+  countOf,
   chartColors,
   chartTick,
 } from "./components";
@@ -602,7 +603,7 @@ export function Insights() {
         <Metric
           label="No-spend days"
           value={String(d.noSpendDays)}
-          detail={`Out of ${d.elapsed} elapsed days`}
+          detail={`Out of ${countOf(d.elapsed, "elapsed day")}`}
           icon={CalendarDays}
         />
         <Metric
@@ -663,7 +664,8 @@ export function Insights() {
                 <div>
                   <strong>{m.merchant}</strong>
                   <small>
-                    {m.count} purchases · {money(m.averageCents)} average
+                    {countOf(m.count, "purchase")} · {money(m.averageCents)}{" "}
+                    average
                   </small>
                 </div>
                 <strong>{money(m.amountCents)}</strong>
@@ -812,7 +814,8 @@ export function Insights() {
                   <CategoryIcon category={r.category} />
                   <div>
                     <strong>
-                      Up to {r.count} {r.category.toLowerCase()} visits
+                      Up to {r.count} {r.category.toLowerCase()}{" "}
+                      {r.count === 1 ? "visit" : "visits"}
                     </strong>
                     <small>
                       Typical cost {money(r.typicalCents)} · {r.confidence}
@@ -1015,7 +1018,7 @@ export function Reports() {
         <Metric
           label="No-spend days"
           value={String(d.noSpendDays)}
-          detail={`${d.elapsed} days in this report`}
+          detail={`${countOf(d.elapsed, "day")} in this report`}
         />
       </div>
       <div className="two-columns">

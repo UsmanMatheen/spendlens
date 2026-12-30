@@ -24,6 +24,7 @@ import {
   Modal,
   Confirm,
   sourceLabels,
+  countOf,
 } from "./components";
 import { ConnectButton } from "./accounts";
 import { parseCSV, parseStatementText, sha256 } from "../shared/imports";
@@ -526,8 +527,8 @@ export default function Imports() {
                       <strong>{i.filename}</strong>
                       <small>
                         {new Date(i.createdAt).toLocaleDateString()} ·{" "}
-                        {i.report.detected} transactions · {i.report.matched}{" "}
-                        matched
+                        {countOf(i.report.detected, "transaction")} ·{" "}
+                        {i.report.matched} matched
                       </small>
                     </button>
                     <Badge tone={i.status === "committed" ? "green" : "amber"}>
@@ -811,7 +812,9 @@ function Reconciliation({ report: r }: { report: ImportReport }) {
       {r.possible > 0 && (
         <div className="notice amber">
           <AlertCircle size={18} />
-          {r.possible} possible duplicates will need your review.
+          {r.possible === 1
+            ? "1 possible duplicate will need your review."
+            : `${r.possible} possible duplicates will need your review.`}
         </div>
       )}
       {r.differenceCents !== null && (
