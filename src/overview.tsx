@@ -394,9 +394,11 @@ export default function Overview() {
                 <h2>Still fits this month</h2>
                 <p>A few possibilities, grounded in your usual spending.</p>
               </div>
-              <Badge tone="green">
-                {money(a.discretionaryCents)} after reserves
-              </Badge>
+              {a.budgetCents > 0 && (
+                <Badge tone="green">
+                  {money(a.discretionaryCents)} after reserves
+                </Badge>
+              )}
             </div>
             {a.recommendations.length ? (
               <div className="recommendation-grid">
@@ -458,25 +460,40 @@ export default function Overview() {
               </QueryState>
             </Card>
             <Card title="A plan with breathing room" className="budget-summary">
-              <div className="budget-status">
-                <span>Monthly budget</span>
-                <Badge
-                  tone={
-                    a.budgetState === "On track"
-                      ? "green"
-                      : a.budgetState === "Over budget"
-                        ? "red"
-                        : "amber"
-                  }
-                >
-                  {a.budgetState}
-                </Badge>
-              </div>
-              <div className="budget-large">
-                {money(a.personalCents)}
-                <span> / {money(a.budgetCents)}</span>
-              </div>
-              <Progress value={a.personalCents} max={a.budgetCents} />
+              {a.budgetCents > 0 ? (
+                <>
+                  <div className="budget-status">
+                    <span>Monthly budget</span>
+                    <Badge
+                      tone={
+                        a.budgetState === "On track"
+                          ? "green"
+                          : a.budgetState === "Over budget"
+                            ? "red"
+                            : "amber"
+                      }
+                    >
+                      {a.budgetState}
+                    </Badge>
+                  </div>
+                  <div className="budget-large">
+                    {money(a.personalCents)}
+                    <span> / {money(a.budgetCents)}</span>
+                  </div>
+                  <Progress value={a.personalCents} max={a.budgetCents} />
+                </>
+              ) : (
+                <>
+                  <div className="budget-status">
+                    <span>Monthly budget</span>
+                  </div>
+                  <div className="budget-large">Set your budget</div>
+                  <p className="help-text">
+                    {money(a.personalCents)} spent so far. A plan shows how much
+                    room is left.
+                  </p>
+                </>
+              )}
               <div className="budget-facts">
                 <span>
                   Gross statement spend<strong>{money(a.grossCents)}</strong>
@@ -493,7 +510,10 @@ export default function Overview() {
                 </span>
               </div>
               <Link className="button secondary full" to="/budgets">
-                Give your budget a look <ArrowUpRight size={15} />
+                {a.budgetCents > 0
+                  ? "Give your budget a look"
+                  : "Create a budget"}{" "}
+                <ArrowUpRight size={15} />
               </Link>
             </Card>
           </div>
