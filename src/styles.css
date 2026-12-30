@@ -1218,6 +1218,10 @@ main {
   color: var(--text);
   font-weight: 500;
 }
+.budget-facts > .net-refund,
+.budget-facts > .net-refund strong {
+  color: var(--green);
+}
 .budget-summary > .button {
   font-size: var(--text-xs);
   padding: var(--space-2);

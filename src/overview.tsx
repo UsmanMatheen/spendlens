@@ -496,8 +496,22 @@ export default function Overview() {
               )}
               <div className="budget-facts">
                 <span>
-                  Gross statement spend<strong>{money(a.grossCents)}</strong>
+                  Gross purchases<strong>{money(a.grossPurchasesCents)}</strong>
                 </span>
+                <span>
+                  Refunds<strong>{money(a.grossRefundCents)}</strong>
+                </span>
+                <span>
+                  Statement spend, net of refunds
+                  <strong>{money(a.grossCents)}</strong>
+                </span>
+                {a.grossNetRefundCents > 0 && (
+                  // Refunds beyond a category's purchases are not netted into it, so the
+                  // excess is listed to make the rows above add up.
+                  <span className="net-refund">
+                    Net refund<strong>{money(a.grossNetRefundCents)}</strong>
+                  </span>
+                )}
                 <span>
                   Pending activity<strong>{money(a.pendingCents)}</strong>
                 </span>

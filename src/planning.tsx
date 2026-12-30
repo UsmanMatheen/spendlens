@@ -1026,9 +1026,13 @@ export function Reports() {
           detail="After shared expenses and refunds"
         />
         <Metric
-          label="Gross statement spend"
+          label="Statement spend, net of refunds"
           value={money(d.grossCents)}
-          detail="Posted spending net of refunds"
+          detail={
+            // Each label stays on one line with its amount.
+            `Gross purchases\u00a0${money(d.grossPurchasesCents)} · Refunds\u00a0${money(d.grossRefundCents)}`
+          }
+          note={<NetRefund cents={d.grossNetRefundCents} />}
         />
         <Metric
           label="Budget outcome"
