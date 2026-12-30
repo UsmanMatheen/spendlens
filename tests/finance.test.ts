@@ -25,6 +25,7 @@ import {
   todayFor,
 } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
+import { answerQuery, matchQuery, parseQuestion } from "../shared/query";
 import {
   fromPlaid,
   fromBankLabel,
@@ -1124,5 +1125,180 @@ describe("category path", () => {
       classificationSource: "bank",
       bankCategory: "Food & Drink",
     });
+  });
+});
+describe("questions", () => {
+  // QA repro: a new user's CSV with a $150 Amazon refund larger than its category's purchases.
+  const rows = [
+    tx({
+      id: "w",
+      date: "2026-12-10",
+      merchant: "Whole Foods",
+      category: "Groceries",
+      amountCents: 8210,
+      personalCents: 8210,
+    }),
+    tx({
+      id: "s",
+      date: "2026-12-11",
+      merchant: "Starbucks",
+      category: "Coffee",
+      amountCents: 550,
+      personalCents: 550,
+    }),
+    tx({
+      id: "g",
+      date: "2026-12-12",
+      merchant: "Shell",
+      category: "Gas",
+      amountCents: 4000,
+      personalCents: 4000,
+    }),
+    tx({
+      id: "r",
+      date: "2026-12-13",
+      merchant: "Amazon",
+      category: "Amazon",
+      type: "refund",
+      direction: "credit",
+      amountCents: 15000,
+      personalCents: 15000,
+    }),
+  ];
+  const merchants = ["Whole Foods", "Starbucks", "Shell", "Amazon"];
+  const ask = (question: string, data = rows) => {
+    const { query, needsAI } = parseQuestion(question, "2026-12-28", merchants);
+    const matched = matchQuery(query, data);
+    return { query, needsAI, matched, ...answerQuery(query, matched) };
+  };
+  it("matches only money-out spending for a charge filter, never a refund", () => {
+    const a = ask("Show charges over $50");
+    expect(a.query).toMatchObject({
+      intent: "list",
+      charges: true,
+      minCents: 5001,
+    });
+    expect(a.matched.map((t) => t.id)).toEqual(["w"]);
+    expect(a).toMatchObject({ totalCents: 8210, netRefundCents: 0 });
+  });
+  it("counts fees and interest as charges but not reimbursements or transfers", () => {
+    const data = [
+      ...rows,
+      tx({
+        id: "f",
+        type: "fee",
+        date: "2026-12-14",
+        merchant: "Bank",
+        category: "Fees & Interest",
+        amountCents: 6000,
+        personalCents: 6000,
+      }),
+      tx({
+        id: "i",
+        type: "interest",
+        date: "2026-12-15",
+        merchant: "Bank",
+        category: "Fees & Interest",
+        amountCents: 7000,
+        personalCents: 7000,
+      }),
+      tx({
+        id: "m",
+        type: "reimbursement",
+        direction: "credit",
+        date: "2026-12-16",
+        merchant: "Work",
+        category: "Groceries",
+        amountCents: 9000,
+        personalCents: 9000,
+      }),
+      tx({
+        id: "x",
+        type: "internal_transfer",
+        date: "2026-12-17",
+        merchant: "Savings",
+        category: "Transfers",
+        amountCents: 50000,
+        personalCents: 50000,
+      }),
+      tx({
+        id: "p",
+        pending: true,
+        date: "2026-12-18",
+        merchant: "Shell",
+        category: "Gas",
+        amountCents: 9900,
+        personalCents: 9900,
+      }),
+      tx({
+        id: "d",
+        removed: true,
+        date: "2026-12-18",
+        merchant: "Shell",
+        category: "Gas",
+        amountCents: 9900,
+        personalCents: 9900,
+      }),
+    ];
+    expect(ask("show charges over $50", data).matched.map((t) => t.id)).toEqual(
+      ["i", "f", "w"],
+    );
+  });
+  it("lists the largest purchases first, without refunds, and needs no AI", () => {
+    const a = ask("What were my largest purchases this month?");
+    expect(a.needsAI).toBe(false);
+    expect(a.query).toMatchObject({
+      intent: "list",
+      charges: true,
+      sort: "amount",
+    });
+    expect(a.matched.map((t) => t.id)).toEqual(["w", "g", "s"]);
+    expect(a).toMatchObject({ totalCents: 12760, netRefundCents: 0 });
+  });
+  it("answers a merchant question with the merchant once, net of its refund", () => {
+    const a = ask("How much did I spend at Amazon?");
+    // Amazon is both a category and a merchant: only the merchant filter is kept.
+    expect(a.query.merchant).toBe("Amazon");
+    expect(a.query.category).toBeUndefined();
+    expect(a.matched.map((t) => t.id)).toEqual(["r"]);
+    expect(a).toMatchObject({ totalCents: 0, netRefundCents: 15000 });
+    const bought = ask("Amazon purchases");
+    expect(bought.matched).toEqual([]);
+    expect(bought).toMatchObject({ totalCents: 0, netRefundCents: 0 });
+  });
+  it("lists only rows that count in the answer, newest first", () => {
+    const data = [
+      ...rows,
+      tx({
+        id: "x",
+        type: "internal_transfer",
+        date: "2026-12-17",
+        merchant: "Savings",
+        category: "Transfers",
+        amountCents: 50000,
+        personalCents: 50000,
+      }),
+      tx({
+        id: "o",
+        type: "income",
+        direction: "credit",
+        date: "2026-12-01",
+        merchant: "Payroll",
+        category: "Income",
+        amountCents: 300000,
+        personalCents: 300000,
+      }),
+    ];
+    const a = ask("spending this month", data);
+    expect(a.matched.map((t) => t.id)).toEqual(["r", "g", "s", "w"]);
+    expect(a).toMatchObject({ totalCents: 12760, netRefundCents: 15000 });
+    const income = ask("income this month", data);
+    expect(income.query.charges).toBeUndefined();
+    expect(income.matched.map((t) => t.id)).toEqual(["o"]);
+    expect(income.totalCents).toBe(300000);
+    // "over $X" on Income is a size filter on money received, not a charge filter.
+    expect(
+      ask("income over $50 this month", data).matched.map((t) => t.id),
+    ).toEqual(["o"]);
   });
 });

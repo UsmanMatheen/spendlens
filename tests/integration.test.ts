@@ -478,6 +478,25 @@ describe("real SQLite ledger integration", () => {
       await req("/query", "POST", { question: "clothing last month" })
     ).json()) as { totalCents: number; netRefundCents: number };
     expect(shopping).toMatchObject({ totalCents: 0, netRefundCents: 15000 });
+    // A charge filter lists money-out spending only: never the refund, never a net refund.
+    const charges = (await (
+      await req("/query", "POST", {
+        question: "show charges over $50 last month",
+      })
+    ).json()) as {
+      totalCents: number;
+      netRefundCents: number;
+      count: number;
+      transactions: { description: string }[];
+    };
+    expect(charges).toMatchObject({
+      totalCents: 8210,
+      netRefundCents: 0,
+      count: 1,
+    });
+    expect(charges.transactions.map((t) => t.description)).toEqual([
+      "WHOLE FOODS",
+    ]);
   });
   it("uses the client's time zone for today, and UTC without one", async () => {
     const zoned = (path: string, timeZone?: string, init: RequestInit = {}) =>

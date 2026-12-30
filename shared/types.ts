@@ -234,6 +234,10 @@ export const querySchema = z
     to: dateSchema,
     minCents: centsSchema.optional(),
     tag: z.string().max(40).optional(),
+    // Only money-out spending rows (expense, fee, interest): never refunds or credits.
+    charges: z.boolean().optional(),
+    // Listed rows newest first (default) or largest first.
+    sort: z.enum(["date", "amount"]).optional(),
   })
   .strict()
   .refine((v) => v.from <= v.to, "Invalid date range");
