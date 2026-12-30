@@ -485,6 +485,15 @@ small {
   color: var(--muted);
   margin: var(--space-3) 0;
 }
+/* An answer with no matching rows: one plain sentence where the list would be. */
+.query-empty {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
 .quiet-note {
   padding: var(--space-5);
   font-size: var(--text-xs);

@@ -510,6 +510,45 @@ function Goals() {
     </Card>
   );
 }
+/**
+ * What an answer with no matching rows says, from the question's own filters: "No charges at
+ * Amazon in December 2026." A charge question never lists refunds or credits, so it says so
+ * and points to the spending question that would include them.
+ */
+function emptyAnswer(q: FinancialQuery) {
+  const kind =
+    q.category === "Income"
+      ? "income"
+      : q.category === "Transfers"
+        ? "transfers"
+        : q.charges
+          ? "charges"
+          : "spending";
+  const sameMonth =
+    q.from.endsWith("-01") && q.from.slice(0, 7) === q.to.slice(0, 7);
+  const period = sameMonth
+    ? "in " +
+      new Date(q.from + "T12:00:00Z").toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+      })
+    : `from ${q.from} through ${q.to}`;
+  const where = [
+    q.merchant ? "at " + q.merchant : "",
+    q.category &&
+    !["Income", "Transfers"].includes(q.category) &&
+    q.category.toLowerCase() !== q.merchant?.toLowerCase()
+      ? "in " + q.category
+      : "",
+    q.minCents ? "over " + money(q.minCents) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const sentence = `No ${kind}${where ? " " + where : ""} ${period}.`;
+  return q.charges
+    ? `${sentence} Charge questions list purchases only, not refunds or credits. Ask about ${q.merchant ?? q.category ?? "your"} spending to include them.`
+    : sentence;
+}
 export function Insights() {
   const a = useAnalytics(),
     navigate = useNavigate(),
@@ -574,7 +613,11 @@ export function Insights() {
       </Card>
       {result && (
         <Card
-          title={`${money(result.totalCents)} · ${result.count} matching record${result.count === 1 ? "" : "s"}`}
+          title={
+            result.count
+              ? `${money(result.totalCents)} · ${result.count} matching record${result.count === 1 ? "" : "s"}`
+              : "Nothing matched"
+          }
           action={
             // Income and Transfers answers are money received or moved, never spending.
             <Badge>
@@ -602,7 +645,13 @@ export function Insights() {
               : ""}
           </p>
           <NetRefund cents={result.netRefundCents ?? 0} />
-          <TransactionList rows={result.transactions.slice(0, 5)} compact />
+          {result.count ? (
+            <TransactionList rows={result.transactions.slice(0, 5)} compact />
+          ) : (
+            <p className="query-empty" role="status">
+              {emptyAnswer(result.query)}
+            </p>
+          )}
         </Card>
       )}
       <div className="metrics-grid three">
