@@ -1087,18 +1087,27 @@ export function Reports() {
       <div className="two-columns">
         <Card title="Where the month went">
           <div className="report-table">
-            {d.categories.map((c) => (
-              <div key={c.category}>
-                <span>{c.category}</span>
-                <strong>{money(c.amountCents)}</strong>
-                <NetRefund cents={c.netRefundCents} />
-                <small>
-                  {c.changeBps === null
-                    ? "Not enough history to compare"
-                    : `${(c.changeBps / 100).toFixed(1)}% vs previous`}
-                </small>
-              </div>
-            ))}
+            {d.categories
+              // A category with nothing either period has nothing to report, unless its refunds
+              // exceeded its spending (the same rule as "What changed").
+              .filter(
+                (c) =>
+                  c.amountCents !== 0 ||
+                  c.previousCents !== 0 ||
+                  c.netRefundCents > 0,
+              )
+              .map((c) => (
+                <div key={c.category}>
+                  <span>{c.category}</span>
+                  <strong>{money(c.amountCents)}</strong>
+                  <NetRefund cents={c.netRefundCents} />
+                  <small>
+                    {c.changeBps === null
+                      ? "Not enough history to compare"
+                      : `${(c.changeBps / 100).toFixed(1)}% vs previous`}
+                  </small>
+                </div>
+              ))}
           </div>
         </Card>
         <Card title="Week by week">
