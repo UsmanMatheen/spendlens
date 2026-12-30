@@ -758,7 +758,7 @@ export function Insights() {
                 // Refunds beyond the day's spending: money back, never negative spending.
                 <small className="net-refund">
                   <span className="amount-full">
-                    +{money(day.netRefundCents)} back
+                    Net refund {money(day.netRefundCents)}
                   </span>
                   <span className="amount-compact">
                     +{compactMoney(day.netRefundCents)}

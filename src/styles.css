@@ -448,17 +448,11 @@ small {
 .metric > .net-refund {
   margin-top: var(--space-1);
 }
-.category-key .legend-refund {
-  margin-left: auto;
-  text-align: right;
-}
-@media (max-width: 760px) {
-  .legend-refund {
-    white-space: nowrap;
-  }
-  .legend-refund-why {
-    display: none;
-  }
+/* Right-aligned with the amounts above it, which have a percentage column after them. */
+.category-key > button > .net-refund {
+  flex: none;
+  margin-right: calc(29px + var(--space-2));
+  white-space: nowrap;
 }
 .chart-tooltip {
   display: grid;
@@ -3744,6 +3738,9 @@ main {
   }
   .category-key small {
     display: none;
+  }
+  .category-key > button > .net-refund {
+    margin-right: 0;
   }
   .donut-center strong {
     font-size: var(--text-lg);

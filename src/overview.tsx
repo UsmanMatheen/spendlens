@@ -367,7 +367,7 @@ export default function Overview() {
                 {refunded.map((c) => (
                   <button
                     key={c.category}
-                    aria-label={`${c.category}: refunds exceeded spending, ${money(c.netRefundCents)} back`}
+                    aria-label={`${c.category}: net refund ${money(c.netRefundCents)}`}
                     onClick={() =>
                       navigate(
                         "/transactions?category=" +
@@ -379,14 +379,7 @@ export default function Overview() {
                       <i style={{ background: "var(--line)" }} />
                       {c.category}
                     </span>
-                    <span className="net-refund legend-refund">
-                      {/* Beside the donut on a phone there is room for the amount only;
-                          the reason stays in the accessible name. */}
-                      <span className="legend-refund-why">
-                        Refunds exceeded spending ·{" "}
-                      </span>
-                      {money(c.netRefundCents)} back
-                    </span>
+                    <NetRefund cents={c.netRefundCents} />
                   </button>
                 ))}
               </div>

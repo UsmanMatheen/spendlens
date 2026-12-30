@@ -46,7 +46,7 @@ test("a refund larger than its category's spending shows as net refund everywher
     .getByRole("heading", { name: "Where it went" })
     .locator("xpath=ancestor::section[1]");
   await expect(breakdown).toContainText("$127.60");
-  await expect(breakdown).toContainText("$150.00 back");
+  await expect(breakdown).toContainText("Net refund $150.00");
   await noNegativeMoney(page);
 
   // Budgets: the same spent figure, and no budget yet.
@@ -76,8 +76,13 @@ test("a refund larger than its category's spending shows as net refund everywher
     .fill("How much did I spend this month?");
   await page.getByRole("button", { name: "Ask" }).click();
   await expect(main.getByText(/^\$127\.60 · 4 matching records/)).toBeVisible();
-  await expect(main.getByText("Net refund $150.00")).toBeVisible();
-  await expect(main.getByText("+$150.00 back")).toBeVisible();
+  const answer = main
+    .locator(".card")
+    .filter({ hasText: /4 matching records/ });
+  await expect(answer.getByText("Net refund $150.00")).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: /^December 13: .*net refund \$150\.00$/ }),
+  ).toContainText("Net refund $150.00");
   await noNegativeMoney(page);
 
   expect(errors).toEqual([]);
