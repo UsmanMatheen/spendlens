@@ -53,6 +53,7 @@ import {
   type Transaction,
 } from "../shared/types";
 import { money, cents, sum, ratio } from "../shared/money";
+import { localToday } from "../shared/analytics";
 import { TransactionList } from "./transaction-list";
 export function Budgets() {
   const { month, bootstrap } = useApp(),
@@ -1103,10 +1104,7 @@ export function Reports() {
           </div>
           <button
             className="button no-print"
-            disabled={
-              finalize.isPending ||
-              month >= new Date().toISOString().slice(0, 7)
-            }
+            disabled={finalize.isPending || month >= localToday().slice(0, 7)}
             onClick={() => finalize.mutate()}
           >
             <Check size={16} />

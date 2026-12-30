@@ -25,6 +25,8 @@ export async function api<T>(
       ...(options.body instanceof FormData
         ? {}
         : { "Content-Type": "application/json" }),
+      // The server works out "today" (this month, imports without a year) in the user's zone.
+      "X-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...options.headers,
     },
   });

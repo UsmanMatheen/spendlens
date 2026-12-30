@@ -38,7 +38,7 @@ import {
   typeSchema,
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
-import { iso, monthDays } from "../shared/analytics";
+import { localToday, monthDays } from "../shared/analytics";
 import {
   reconcileCreate,
   reconcileEdit,
@@ -557,7 +557,7 @@ function TransactionForm({
       merchant: t?.merchant ?? "",
       description: t?.description ?? "",
       amount: t ? (t.amountCents / 100).toFixed(2) : "",
-      date: t?.date ?? iso(new Date()),
+      date: t?.date ?? localToday(),
       accountId: t?.accountId ?? bootstrap.accounts[0]?.id ?? "",
       category: t?.category ?? "Other",
       type: t?.type ?? "expense",

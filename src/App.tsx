@@ -47,7 +47,7 @@ import {
   ErrorState,
   ErrorBoundary,
 } from "./components";
-import { iso, shiftMonth } from "../shared/analytics";
+import { localToday, shiftMonth } from "../shared/analytics";
 const Overview = lazy(() => import("./overview"));
 const Transactions = lazy(() =>
   import("./transactions").then((m) => ({ default: m.Transactions })),
@@ -304,7 +304,7 @@ export default function App() {
   const { data: session, isPending } = authClient.useSession();
   // Signed-out visitors see only the sign-in page, so nothing is asked of the API until then.
   const bootstrap = useData<Bootstrap>("/bootstrap", !!session);
-  const [month, setMonth] = useState(iso(new Date()).slice(0, 7)),
+  const [month, setMonth] = useState(localToday().slice(0, 7)),
     [account, setAccount] = useState(""),
     [includePending, setIncludePending] = useState(false),
     [transaction, setTransaction] = useState<string | null>(null),
@@ -551,7 +551,7 @@ export default function App() {
                     </label>
                     <button
                       aria-label="Next month"
-                      disabled={month >= iso(new Date()).slice(0, 7)}
+                      disabled={month >= localToday().slice(0, 7)}
                       onClick={() => setMonth(shiftMonth(month, 1))}
                     >
                       <ChevronRight size={16} />
