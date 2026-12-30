@@ -185,6 +185,40 @@ describe("analytics grounded in observed transactions", () => {
     amountCents: 100000,
     fixed: false,
   };
+  it("reports gross purchases and refunds at statement amounts, before any split", () => {
+    const a = analyze(
+      [
+        // A $100 dinner split in half, partly refunded; a pending charge and a transfer.
+        tx({ id: "d", category: "Restaurants", personalCents: 5000 }),
+        tx({
+          id: "r",
+          category: "Restaurants",
+          type: "refund",
+          direction: "credit",
+          amountCents: 2000,
+          personalCents: 1000,
+        }),
+        tx({ id: "p", pending: true, amountCents: 7000, personalCents: 7000 }),
+        tx({
+          id: "x",
+          type: "internal_transfer",
+          category: "Transfers",
+          amountCents: 40000,
+          personalCents: 40000,
+        }),
+      ],
+      [],
+      "2026-09",
+      "2026-09-23",
+    );
+    expect(a).toMatchObject({
+      grossPurchasesCents: 10000,
+      grossRefundCents: 2000,
+      grossCents: 8000,
+      grossNetRefundCents: 0,
+      personalCents: 4000,
+    });
+  });
   it("compares equal elapsed periods and keeps gross separate from personal", () => {
     const a = analyze(
       [
@@ -406,6 +440,12 @@ describe("analytics grounded in observed transactions", () => {
     expect(a.grossCents).toBe(12760);
     expect(a.netRefundCents).toBe(15000);
     expect(a.grossNetRefundCents).toBe(15000);
+    // Gross purchases before refunds, and the refunds, add up to the net figures.
+    expect(a.grossPurchasesCents).toBe(12760);
+    expect(a.grossRefundCents).toBe(15000);
+    expect(a.grossPurchasesCents - a.grossRefundCents).toBe(
+      a.grossCents - a.grossNetRefundCents,
+    );
     expect(a.personalCents - a.netRefundCents).toBe(total(rows));
     expect(a.categories.find((c) => c.category === "Clothing")).toMatchObject({
       amountCents: 0,
