@@ -118,8 +118,15 @@ export function Budgets() {
         />
         <Metric
           label="Room remaining"
-          value={money(data.remainingCents)}
-          detail={`${money(data.obligationsCents)} reserved for expected bills`}
+          // Without a plan there is no room to measure: never a negative remaining.
+          value={
+            data.budgetCents ? money(data.remainingCents) : "Set your budget"
+          }
+          detail={
+            data.budgetCents
+              ? `${money(data.obligationsCents)} reserved for expected bills`
+              : "A plan makes room for possibilities"
+          }
         />
         <Metric
           label="Current outlook"
