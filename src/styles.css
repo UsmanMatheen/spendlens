@@ -35,6 +35,9 @@
   --space-10: 40px;
   --space-12: 48px;
   --space-16: 64px;
+  /* Where toasts sit: the bottom-right corner, clear of the edges (above the phone nav below). */
+  --toast-offset-bottom: var(--space-6);
+  --toast-offset-side: var(--space-6);
 
   /* Corner radius. */
   --radius-xs: 4px;
@@ -3302,6 +3305,12 @@ main {
   }
   .page-heading .eyebrow {
     font-size: var(--text-xs);
+  }
+  :root {
+    --toast-offset-bottom: calc(
+      66px + var(--space-3) + env(safe-area-inset-bottom)
+    );
+    --toast-offset-side: var(--space-3);
   }
   .bottom-nav {
     display: flex;

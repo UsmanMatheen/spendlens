@@ -4,7 +4,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "./toast";
 import { createAuthClient } from "better-auth/react";
 import type { Account, Budget, Transaction } from "../shared/types";
 export const queryClient = new QueryClient({

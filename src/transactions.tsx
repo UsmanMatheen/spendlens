@@ -3,7 +3,7 @@ import { Fragment, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "./toast";
 import {
   Search,
   Plus,

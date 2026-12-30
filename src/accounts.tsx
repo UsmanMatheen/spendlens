@@ -24,7 +24,7 @@ import {
   EmptyState,
 } from "./components";
 import type { Account } from "../shared/types";
-import { toast } from "sonner";
+import { toast } from "./toast";
 export function ConnectButton({
   itemId,
   label = "Connect with Plaid",

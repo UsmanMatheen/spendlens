@@ -12,7 +12,7 @@ import {
   Table,
   AlertCircle,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "./toast";
 import { api, send, useAction, useData } from "./api";
 import {
   PageTitle,
