@@ -109,8 +109,11 @@ for (const combo of [
     await dialog
       .getByLabel("Category", { exact: true })
       .selectOption(combo.category);
-    await dialog.getByRole("button", { name: /^Add/ }).last().click();
+    // Refused as you choose, before saving: the reason shows and Save is disabled.
     await expect(dialog.getByRole("alert")).toContainText(combo.reason);
+    await expect(
+      dialog.getByRole("button", { name: /^Add/ }).last(),
+    ).toBeDisabled();
     // The dialog stays open with the person's input, and nothing was saved.
     await expect(dialog.getByLabel("Merchant", { exact: true })).toHaveValue(
       "Mismatch Co",

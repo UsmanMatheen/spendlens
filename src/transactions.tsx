@@ -39,7 +39,12 @@ import {
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
 import { iso, monthDays } from "../shared/analytics";
-import { reconcileEdit, ruleFits, typeCategory } from "../shared/ledger";
+import {
+  reconcileCreate,
+  reconcileEdit,
+  ruleFits,
+  typeCategory,
+} from "../shared/ledger";
 // Plaid personal finance category primaries, longest first so the prefix match is unambiguous.
 const plaidPrimaries = [
   "GOVERNMENT_AND_NON_PROFIT",
@@ -452,6 +457,22 @@ const typeName = (type: string) => {
   const words = type.replaceAll("_", " ");
   return words[0].toUpperCase() + words.slice(1);
 };
+/**
+ * The shared rules explain every pairing of category and type at once. When the refusal is a
+ * category that doesn't go with the type, the dialog names only that pair and how to fix it.
+ */
+function conflictReason(error: string, category: string, type: string) {
+  const conflict = `${category} doesn't go with the type ${type.replaceAll("_", " ")}.`;
+  if (!error.startsWith(conflict)) return error;
+  const own = typeCategory(type as Transaction["type"]);
+  if (own === "Income")
+    return `${conflict} Choose Income or Other, or change the type to Refund.`;
+  if (own === "Transfers")
+    return `${conflict} Choose Transfers or Other, or change the type to Expense.`;
+  return `${conflict} Choose a spending category, or change the type to ${
+    category === "Income" ? "Income" : "Internal transfer"
+  }.`;
+}
 /** How a row of this type will count, in words, for the note shown when an edit changes type. */
 function typeEffect(
   type: string,
@@ -655,10 +676,20 @@ function TransactionForm({
     kind = flow(type),
     category = watch("category");
   // What saving would do to this row's type and category, or why it can't be saved.
+  // A new row is judged as the server will judge it (reconcileCreate), with the direction its
+  // type gives it; a money-back row with no category yet is left to the required field.
   const coherent = t
     ? reconcileEdit(t, { type: type as Transaction["type"], category })
-    : null;
-  const coherenceError = coherent && "error" in coherent ? coherent.error : "";
+    : category
+      ? reconcileCreate(flow(type) === "in" ? "credit" : "debit", {
+          type: type as Transaction["type"],
+          category,
+        })
+      : null;
+  const coherenceError =
+    coherent && "error" in coherent
+      ? conflictReason(coherent.error, category, type)
+      : "";
   const splitMode = watch("splitMode"),
     amount = watch("amount"),
     splitValue = watch("splitValue");
@@ -970,7 +1001,7 @@ function TransactionForm({
             </label>
           </div>
           {coherenceError ? (
-            <p role="alert" className="inline-error">
+            <p id="tx-coherence" role="alert" className="inline-error">
               {coherenceError}
             </p>
           ) : (
@@ -1066,9 +1097,10 @@ function TransactionForm({
               {error}
             </p>
           )}
-          {action.error && (
+          {/* A live refusal above already says why; a stale server one would repeat it. */}
+          {action.error && !coherenceError && (
             <p role="alert" className="inline-error">
-              {action.error.message}
+              {conflictReason(action.error.message, category, type)}
             </p>
           )}
           <div className="form-actions">
@@ -1086,6 +1118,7 @@ function TransactionForm({
                 !bootstrap.accounts.length ||
                 !!coherenceError
               }
+              aria-describedby={coherenceError ? "tx-coherence" : undefined}
             >
               {action.isPending
                 ? "Saving…"
