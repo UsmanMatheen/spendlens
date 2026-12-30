@@ -583,7 +583,9 @@ export function Insights() {
                 ? "received"
                 : result.query.category === "Transfers"
                   ? "moved"
-                  : "spending"}
+                  : result.query.charges
+                    ? "charges"
+                    : "spending"}
             </Badge>
           }
         >
