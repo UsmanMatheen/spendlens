@@ -572,6 +572,20 @@ export function Insights() {
   if (a.isLoading) return <Loading />;
   if (!a.data) return null;
   const d = a.data;
+  // Biggest moves first, either way (a drop to $0 counts); unchanged categories are left out,
+  // and categories with only a net refund follow the moves.
+  const changed = d.categories
+    .filter(
+      (c) =>
+        c.differenceCents !== 0 ||
+        (c.amountCents === 0 && c.netRefundCents > 0),
+    )
+    .sort(
+      (x, y) =>
+        Math.abs(y.differenceCents) - Math.abs(x.differenceCents) ||
+        y.netRefundCents - x.netRefundCents,
+    )
+    .slice(0, 8);
   return (
     <>
       <PageTitle
@@ -676,52 +690,44 @@ export function Insights() {
       </div>
       <div className="two-columns">
         <Card title="What changed" action={<Badge>Same days last month</Badge>}>
+          {changed.length === 0 && (
+            <EmptyState title="Nothing moved">
+              Spending by category matches the same days last month.
+            </EmptyState>
+          )}
           <div className="comparison-list">
-            {d.categories
-              // A category with nothing either period has no change to show, unless its
-              // refunds exceeded its spending.
-              .filter(
-                (c) =>
-                  c.amountCents !== 0 ||
-                  c.previousCents !== 0 ||
-                  c.netRefundCents > 0,
-              )
-              .slice(0, 8)
-              .map((c) => (
-                <button
-                  key={c.category}
-                  onClick={() =>
-                    navigate(
-                      "/transactions?category=" +
-                        encodeURIComponent(c.category),
-                    )
-                  }
-                >
-                  <CategoryIcon category={c.category} />
-                  <div>
-                    <strong>{c.category}</strong>
-                    <small>
-                      {c.previousCents || c.amountCents
-                        ? `${money(c.previousCents)} → ${money(c.amountCents)}`
-                        : "Refunds only"}
-                    </small>
-                  </div>
-                  {c.amountCents === 0 && c.netRefundCents > 0 ? (
-                    <NetRefund cents={c.netRefundCents} />
-                  ) : (
-                    <span
-                      className={
-                        c.differenceCents <= 0
-                          ? "positive-text"
-                          : "warning-text"
-                      }
-                    >
-                      {c.differenceCents > 0 ? "+" : ""}
-                      {money(c.differenceCents)}
-                    </span>
-                  )}
-                </button>
-              ))}
+            {changed.map((c) => (
+              <button
+                key={c.category}
+                onClick={() =>
+                  navigate(
+                    "/transactions?category=" + encodeURIComponent(c.category),
+                  )
+                }
+              >
+                <CategoryIcon category={c.category} />
+                <div>
+                  <strong>{c.category}</strong>
+                  <small>
+                    {c.previousCents || c.amountCents
+                      ? `${money(c.previousCents)} → ${money(c.amountCents)}`
+                      : "Refunds only"}
+                  </small>
+                </div>
+                {c.amountCents === 0 && c.netRefundCents > 0 ? (
+                  <NetRefund cents={c.netRefundCents} />
+                ) : (
+                  <span
+                    className={
+                      c.differenceCents <= 0 ? "positive-text" : "warning-text"
+                    }
+                  >
+                    {c.differenceCents > 0 ? "+" : ""}
+                    {money(c.differenceCents)}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
         </Card>
         <Card title="The places in your everyday">
