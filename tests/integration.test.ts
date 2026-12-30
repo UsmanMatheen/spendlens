@@ -438,6 +438,47 @@ describe("real SQLite ledger integration", () => {
       await add({ description: "Mystery credit", type: "refund" }),
     ).toMatchObject({ category: "Other", review: true });
   });
+  it("floors spending at zero on analytics and questions, with the excess as net refund", async () => {
+    const db = database(env.DB),
+      now = new Date(),
+      last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+        .toISOString()
+        .slice(0, 7);
+    const rows: [string, string, number, string, string?][] = [
+      ["10", "WHOLE FOODS", 8210, "Groceries"],
+      ["11", "STARBUCKS", 550, "Coffee"],
+      ["12", "SHELL", 4000, "Gas"],
+      ["13", "AMAZON REFUND", 15000, "Clothing", "refund"],
+    ];
+    for (const [day, description, amountCents, category, type] of rows)
+      await ingest(
+        db,
+        "u",
+        input({
+          date: last + "-" + day,
+          description,
+          amountCents,
+          category,
+          sourceId: description,
+          ...(type ? { type, direction: "credit" } : {}),
+        }),
+      );
+    const analytics = (await (
+      await req("/analytics?month=" + last)
+    ).json()) as { personalCents: number; netRefundCents: number };
+    expect(analytics).toMatchObject({
+      personalCents: 12760,
+      netRefundCents: 15000,
+    });
+    const answer = (await (
+      await req("/query", "POST", { question: "spending last month" })
+    ).json()) as { totalCents: number; netRefundCents: number };
+    expect(answer).toMatchObject({ totalCents: 12760, netRefundCents: 15000 });
+    const shopping = (await (
+      await req("/query", "POST", { question: "clothing last month" })
+    ).json()) as { totalCents: number; netRefundCents: number };
+    expect(shopping).toMatchObject({ totalCents: 0, netRefundCents: 15000 });
+  });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);
     const first = await ingest(
