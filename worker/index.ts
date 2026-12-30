@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { bodyLimit } from "hono/body-limit";
-import { and, eq, desc, gte, lte, or, sql, inArray } from "drizzle-orm";
+import { and, eq, desc, gte, lte, or, sql, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Env } from "./env";
 import { auth } from "./auth";
@@ -330,6 +330,17 @@ app.get("/api/transactions", async (c) => {
     q.category ? eq(s.transactions.category, q.category) : undefined,
     q.account ? eq(s.transactions.accountId, q.account) : undefined,
     q.review === "true" ? eq(s.transactions.review, true) : undefined,
+    // One merchant across its names (merchantGroups): rows with this Plaid identity, plus rows
+    // without one whose name, case ignored, belongs to this identity and no other.
+    q.merchantEntityId
+      ? or(
+          eq(s.transactions.merchantEntityId, q.merchantEntityId.slice(0, 200)),
+          and(
+            isNull(s.transactions.merchantEntityId),
+            sql`lower(${s.transactions.merchant}) in (select lower(merchant) from transactions where user_id = ${uid} and merchant_entity_id is not null group by lower(merchant) having count(distinct merchant_entity_id) = 1 and max(merchant_entity_id) = ${q.merchantEntityId.slice(0, 200)})`,
+          ),
+        )
+      : undefined,
     q.search
       ? or(
           sql`instr(lower(${s.transactions.merchant}),${q.search.toLowerCase().slice(0, 200)})>0`,

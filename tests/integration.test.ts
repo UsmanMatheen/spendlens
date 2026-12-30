@@ -801,6 +801,21 @@ describe("real SQLite ledger integration", () => {
       pattern: "amz mktplace pmts",
       category: "Clothing",
     });
+    // The transaction list finds the merchant under all its names: the identity's rows and the
+    // identity-less rows named like one of them (the CSV row shares the variant's name).
+    const listed = (await (
+      await req("/transactions?merchantEntityId=" + AMZN)
+    ).json()) as { rows: { id: string }[] };
+    expect(listed.rows.map((r) => r.id).sort()).toEqual(
+      [edited.id, variant.id, named.id, next.id, csv.id].sort(),
+    );
+    expect(
+      (
+        (await (
+          await req("/transactions?merchantEntityId=unknown")
+        ).json()) as { rows: unknown[] }
+      ).rows,
+    ).toHaveLength(0);
   });
   it("links proportional refunds and rejects excess refund totals", async () => {
     const db = database(env.DB);

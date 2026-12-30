@@ -24,6 +24,7 @@ import {
   changeBps,
   detectRecurring,
   localToday,
+  merchantGroups,
   todayFor,
 } from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
@@ -1219,10 +1220,9 @@ describe("merchant rules by Plaid identity", () => {
     ).toBe("Clothing");
     // Imported rows have no identity: the pattern still matches them.
     expect(
-      classify(
-        input({ sourceType: "csv", description: "KINDLE STORE" }),
-        [byEntity],
-      ).category,
+      classify(input({ sourceType: "csv", description: "KINDLE STORE" }), [
+        byEntity,
+      ]).category,
     ).toBe("Clothing");
     // A different identity falls back to the name.
     expect(
@@ -1353,6 +1353,153 @@ describe("merchant rules by Plaid identity", () => {
         rows,
       ),
     ).toEqual(["same-name", "csv"]);
+  });
+});
+describe("merchants grouped by Plaid identity", () => {
+  const AMZN = "amzn-entity";
+  const rows = [
+    tx({
+      id: "1",
+      merchant: "Amazon",
+      merchantEntityId: AMZN,
+      amountCents: 2000,
+      personalCents: 2000,
+      category: "Amazon",
+    }),
+    tx({
+      id: "2",
+      merchant: "Amz Mktplace",
+      merchantEntityId: AMZN,
+      amountCents: 1000,
+      personalCents: 1000,
+      category: "Amazon",
+    }),
+    tx({
+      id: "3",
+      merchant: "Amazon",
+      merchantEntityId: AMZN,
+      amountCents: 500,
+      personalCents: 500,
+      category: "Amazon",
+    }),
+    // An imported row has no identity, but its name belongs to exactly one identity.
+    tx({
+      id: "4",
+      merchant: "amazon",
+      merchantEntityId: null,
+      sourceType: "csv",
+      amountCents: 300,
+      personalCents: 300,
+      category: "Amazon",
+    }),
+    // A refund from a name variant nets against the same merchant.
+    tx({
+      id: "5",
+      merchant: "Amz Mktplace",
+      merchantEntityId: AMZN,
+      type: "refund",
+      direction: "credit",
+      amountCents: 800,
+      personalCents: 800,
+      category: "Amazon",
+    }),
+    tx({
+      id: "6",
+      merchant: "Corner Bakery",
+      amountCents: 900,
+      personalCents: 900,
+      category: "Restaurants",
+    }),
+    tx({
+      id: "7",
+      merchant: "CORNER BAKERY",
+      amountCents: 100,
+      personalCents: 100,
+      category: "Restaurants",
+    }),
+  ];
+  it("merges name variants under one identity and shows the bank's most used name", () => {
+    const g = merchantGroups(rows);
+    expect(new Set(rows.slice(0, 5).map(g.key)).size).toBe(1);
+    const amazon = g.key(rows[1]);
+    expect(g.name(amazon)).toBe("Amazon");
+    expect(g.names(amazon)).toEqual(
+      ["amazon", "Amazon", "Amz Mktplace"].sort(),
+    );
+    expect(g.entityOf(rows[3])).toBe(AMZN);
+    // Without an identity, names group with case ignored; the most common spelling wins, ties alphabetical.
+    expect(g.key(rows[5])).toBe(g.key(rows[6]));
+    expect(g.name(g.key(rows[5]))).toBe("CORNER BAKERY");
+    expect(g.entityOf(rows[5])).toBeNull();
+    // A name shared by two identities is not guessed.
+    const two = merchantGroups([
+      tx({ merchant: "Shell", merchantEntityId: "s1" }),
+      tx({ merchant: "Shell", merchantEntityId: "s2" }),
+      tx({ merchant: "Shell", merchantEntityId: null }),
+    ]);
+    expect(
+      two.entityOf(tx({ merchant: "Shell", merchantEntityId: null })),
+    ).toBeNull();
+  });
+  it("ranks the places in your everyday by merchant identity", () => {
+    const month = rows.map((t) => ({ ...t, date: "2026-09-10" }));
+    const amazon = analyze(month, [], "2026-09", "2026-09-23").merchants.find(
+      (m) => m.merchantEntityId === AMZN,
+    );
+    // Purchases 1, 2, 3 and the imported 4; the refund is not a purchase.
+    expect(amazon).toMatchObject({
+      merchant: "Amazon",
+      amountCents: 3800,
+      count: 4,
+      averageCents: 950,
+      highestCents: 2000,
+    });
+    expect(amazon?.names).toContain("Amz Mktplace");
+    expect(
+      analyze(month, [], "2026-09", "2026-09-23").merchants.filter(
+        (m) => m.merchant.toLowerCase() === "corner bakery",
+      ),
+    ).toHaveLength(1);
+  });
+  it("answers a merchant question across every name of that merchant", () => {
+    const query = {
+      intent: "aggregate" as const,
+      metric: "personal" as const,
+      from: "2026-09-01",
+      to: "2026-09-30",
+      merchant: "Amazon",
+    };
+    const matched = matchQuery(query, rows);
+    expect(matched.map((t) => t.id).sort()).toEqual(["1", "2", "3", "4", "5"]);
+    // 2000 + 1000 + 500 + 300 − 800 refund.
+    expect(answerQuery(query, matched)).toEqual({
+      totalCents: 3000,
+      netRefundCents: 0,
+    });
+    // A name only some rows carry still finds the whole merchant.
+    expect(matchQuery({ ...query, merchant: "mktplace" }, rows)).toHaveLength(
+      5,
+    );
+    expect(matchQuery({ ...query, merchant: "bakery" }, rows)).toHaveLength(2);
+  });
+  it("finds a subscription billed under changing names", () => {
+    const bills = ["2026-07-05", "2026-08-05", "2026-09-05"].map((date, i) =>
+      tx({
+        id: "b" + i,
+        date,
+        merchant: ["Netflix", "Netflix.com", "Netflix Intl"][i],
+        merchantEntityId: "nflx",
+        category: "Streaming",
+        amountCents: 1599,
+        personalCents: 1599,
+      }),
+    );
+    const found = detectRecurring(bills, "2026-09-20");
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      cadence: "monthly",
+      transactionIds: ["b0", "b1", "b2"],
+    });
   });
 });
 describe("questions", () => {
