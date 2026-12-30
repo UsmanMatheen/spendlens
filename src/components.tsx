@@ -257,6 +257,22 @@ export const axisMoney = (cents: number) =>
   (cents < 0 ? "−" : "") +
   "$" +
   Math.abs(Number(cents) / 100).toLocaleString("en-US");
+/**
+ * Money in as few characters as it reads well, for tight spaces such as a calendar cell:
+ * 50¢, $300, $1.2k, $3.4M. Always shown with the full amount in an accessible label.
+ */
+export const compactMoney = (cents: number) => {
+  const sign = cents < 0 ? "\u2212" : "",
+    abs = Math.abs(cents);
+  if (abs < 100) return `${sign}${abs}¢`;
+  const dollars = abs / 100;
+  if (dollars < 1000) return `${sign}$${Math.round(dollars)}`;
+  const [value, unit] =
+    dollars < 1e6 ? [dollars / 1e3, "k"] : [dollars / 1e6, "M"];
+  // One decimal below 100 ($1.2k), none above ($120k); a trailing .0 is dropped.
+  const shown = value < 100 ? Number(value.toFixed(1)) : Math.round(value);
+  return `${sign}$${shown}${unit}`;
+};
 export type BudgetStatus = {
   key: "within" | "at" | "over";
   label: string;

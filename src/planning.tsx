@@ -42,6 +42,7 @@ import {
   Confirm,
   budgetStatus,
   axisMoney,
+  compactMoney,
   chartColors,
   chartTick,
 } from "./components";
@@ -696,14 +697,38 @@ export function Insights() {
               onClick={() =>
                 navigate(`/transactions?from=${day.date}&to=${day.date}`)
               }
+              // The cell may show a compact amount, so its name carries the full one.
+              aria-label={`${new Date(day.date + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })}: ${
+                !day.elapsed
+                  ? "still to come"
+                  : day.amountCents
+                    ? money(day.amountCents)
+                    : "no spend"
+              }`}
+              title={
+                day.elapsed && day.amountCents
+                  ? money(day.amountCents)
+                  : undefined
+              }
             >
               <span>{day.day}</span>
               <strong>
-                {day.elapsed
-                  ? day.amountCents
-                    ? money(day.amountCents)
-                    : "—"
-                  : ""}
+                {day.elapsed ? (
+                  day.amountCents ? (
+                    <>
+                      <span className="amount-full">
+                        {money(day.amountCents)}
+                      </span>
+                      <span className="amount-compact">
+                        {compactMoney(day.amountCents)}
+                      </span>
+                    </>
+                  ) : (
+                    "—"
+                  )
+                ) : (
+                  ""
+                )}
               </strong>
               {day.elapsed && !day.amountCents && <small>No spend</small>}
             </button>
