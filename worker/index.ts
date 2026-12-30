@@ -45,7 +45,7 @@ import {
   monthDays,
   todayFor,
 } from "../shared/analytics";
-import { reconcileCreate, reconcileEdit } from "../shared/ledger";
+import { learnRule, reconcileCreate, reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -566,17 +566,30 @@ async function editTransaction(
   let appliedToPast: number | undefined;
   if (learn) {
     const merchant = value.merchant ?? old.merchant,
-      category = coherent.category,
-      pattern = rulePattern(merchant);
-    await db
-      .insert(s.rules)
-      .values({ id: newId(), userId: uid, pattern, merchant, category })
-      .onConflictDoUpdate({
-        target: [s.rules.userId, s.rules.pattern],
-        set: { merchant, category, active: true },
-      });
+      // One rule per merchant: the row's Plaid identity, else its name (learnRule).
+      learned = learnRule(
+        await db.select().from(s.rules).where(eq(s.rules.userId, uid)),
+        {
+          pattern: rulePattern(merchant),
+          merchant,
+          category: coherent.category,
+          merchantEntityId: old.merchantEntityId,
+        },
+      );
+    const { id: existingId, ...fields } = learned,
+      ruleId = existingId ?? newId();
+    if (existingId)
+      await db
+        .update(s.rules)
+        .set({ ...fields, active: true })
+        .where(and(eq(s.rules.userId, uid), eq(s.rules.id, ruleId)));
+    else
+      await db.insert(s.rules).values({ id: ruleId, userId: uid, ...fields });
     if (applyToPast)
-      appliedToPast = await applyRuleToPast(db, uid, pattern, category);
+      appliedToPast = await applyRuleToPast(db, uid, {
+        ...learned,
+        id: ruleId,
+      });
   }
   if (refundPurchaseId) await linkRefund(db, uid, id, refundPurchaseId);
   else if (ownLink) await refreshRefundShares(db, uid, ownLink.purchaseId);
@@ -960,17 +973,36 @@ app.get("/api/rules/preview", async (c) => {
         category: c.req.query("category"),
         excludeId: c.req.query("excludeId"),
       }),
-    pattern = rulePattern(merchant);
-  return c.json({
-    pattern,
-    count: (
-      await pastRuleMatches(
-        database(c.env.DB),
-        c.get("userId"),
-        pattern,
+    db = database(c.env.DB),
+    uid = c.get("userId");
+  // The row being edited supplies Plaid's merchant identity, as saving the rule would use it.
+  const row = excludeId
+      ? await db
+          .select({ merchantEntityId: s.transactions.merchantEntityId })
+          .from(s.transactions)
+          .where(
+            and(
+              eq(s.transactions.userId, uid),
+              eq(s.transactions.id, excludeId),
+            ),
+          )
+          .get()
+      : undefined,
+    learned = learnRule(
+      await db.select().from(s.rules).where(eq(s.rules.userId, uid)),
+      {
+        pattern: rulePattern(merchant),
+        merchant,
         category,
-      )
-    ).filter((id) => id !== excludeId).length,
+        merchantEntityId: row?.merchantEntityId,
+      },
+    );
+  return c.json({
+    pattern: learned.pattern,
+    merchantEntityId: learned.merchantEntityId,
+    count: (await pastRuleMatches(db, uid, learned)).filter(
+      (id) => id !== excludeId,
+    ).length,
   });
 });
 app.patch("/api/rules/:id", async (c) => {

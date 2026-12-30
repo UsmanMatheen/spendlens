@@ -16,6 +16,8 @@ import {
   typeCategory,
   ruleFits,
   reconcileEdit,
+  learnRule,
+  ruleTargets,
 } from "../shared/ledger";
 import {
   analyze,
@@ -40,6 +42,7 @@ import {
   spendingCategories,
   type Transaction,
   type Budget,
+  type Rule,
 } from "../shared/types";
 function tx(overrides: Partial<Transaction> = {}): Transaction {
   return {
@@ -1166,6 +1169,190 @@ describe("category path", () => {
       classificationSource: "bank",
       bankCategory: "Food & Drink",
     });
+  });
+});
+describe("merchant rules by Plaid identity", () => {
+  const AMZN = "amzn-entity";
+  const rule = (extra: Partial<Rule> = {}): Rule => ({
+    id: "r1",
+    userId: "u",
+    pattern: "amazon",
+    merchant: "Amazon",
+    merchantEntityId: null,
+    category: "Shopping",
+    active: true,
+    timesApplied: 0,
+    ...extra,
+  });
+  const input = (extra: Record<string, unknown> = {}) =>
+    transactionInput.parse({
+      accountId: "a",
+      date: "2026-12-19",
+      description: "AMZN Mktp US*2K4",
+      amountCents: 2399,
+      sourceType: "plaid",
+      ...extra,
+    });
+  it("matches a rule by merchant identity before its name, across name variants", () => {
+    const byEntity = rule({
+      id: "e",
+      pattern: "kindle store",
+      merchant: "Kindle Store",
+      merchantEntityId: AMZN,
+      category: "Clothing",
+    });
+    // A name the rule's pattern never saw is still the same merchant.
+    expect(
+      classify(
+        input({ description: "Prime Video *XY12", merchantEntityId: AMZN }),
+        [byEntity],
+      ),
+    ).toMatchObject({
+      category: "Clothing",
+      classificationSource: "rule",
+      merchant: "Kindle Store",
+    });
+    // The identity wins over a name rule for the same row.
+    const byName = rule({ id: "n", category: "Books" });
+    expect(
+      classify(input({ merchantEntityId: AMZN }), [byName, byEntity]).category,
+    ).toBe("Clothing");
+    // Imported rows have no identity: the pattern still matches them.
+    expect(
+      classify(
+        input({ sourceType: "csv", description: "KINDLE STORE" }),
+        [byEntity],
+      ).category,
+    ).toBe("Clothing");
+    // A different identity falls back to the name.
+    expect(
+      classify(input({ merchantEntityId: "other" }), [byName, byEntity])
+        .category,
+    ).toBe("Books");
+    // An inactive identity rule is skipped, not obeyed.
+    expect(
+      classify(input({ merchantEntityId: AMZN }), [
+        byName,
+        { ...byEntity, active: false },
+      ]).category,
+    ).toBe("Books");
+  });
+  it("keeps the side-of-line check for identity rules", () => {
+    const spendingRule = rule({ merchantEntityId: AMZN, pattern: "x" });
+    // A refund from the same merchant sits with its purchases...
+    expect(
+      classify(
+        input({ merchantEntityId: AMZN, direction: "credit", type: "refund" }),
+        [spendingRule],
+      ),
+    ).toMatchObject({ category: "Shopping", classificationSource: "rule" });
+    // ...but pay from that merchant's identity is never spending.
+    expect(
+      classify(
+        input({ merchantEntityId: AMZN, direction: "credit", type: "income" }),
+        [spendingRule],
+      ),
+    ).toMatchObject({ category: "Income", classificationSource: "type" });
+  });
+  it("never makes two rules for one merchant", () => {
+    const learned = {
+      pattern: "amazon",
+      merchant: "Amazon",
+      category: "Gifts",
+    };
+    // New merchant: a new rule, with the identity when the row has one.
+    expect(learnRule([], { ...learned, merchantEntityId: AMZN })).toEqual({
+      ...learned,
+      id: undefined,
+      merchantEntityId: AMZN,
+    });
+    expect(learnRule([], learned).merchantEntityId).toBeNull();
+    // A rule for that identity is updated, keeping its own pattern, whatever the row is called.
+    const entityRule = rule({
+      id: "e",
+      pattern: "amzn mktp us",
+      merchantEntityId: AMZN,
+    });
+    expect(
+      learnRule([rule({ id: "n" }), entityRule], {
+        ...learned,
+        merchantEntityId: AMZN,
+      }),
+    ).toMatchObject({
+      id: "e",
+      pattern: "amzn mktp us",
+      merchantEntityId: AMZN,
+    });
+    // A name rule without an identity gains it.
+    expect(
+      learnRule([rule({ id: "n" })], { ...learned, merchantEntityId: AMZN }),
+    ).toMatchObject({ id: "n", merchantEntityId: AMZN, category: "Gifts" });
+    // A name rule keeps the identity it has when an imported row (none) teaches it again.
+    expect(
+      learnRule([entityRule], { ...learned, pattern: "amzn mktp us" }),
+    ).toMatchObject({ id: "e", merchantEntityId: AMZN });
+  });
+  it("finds past rows by identity or name, never your own choices or another rule's identity", () => {
+    const row = (id: string, extra: Partial<Transaction> = {}) => ({
+      id,
+      merchant: "Amazon",
+      merchantEntityId: null as string | null,
+      category: "Other",
+      classificationSource: "review",
+      type: "expense" as const,
+      removed: false,
+      ...extra,
+    });
+    const rows = [
+      row("variant", { merchant: "Amz Mktplace", merchantEntityId: AMZN }),
+      row("same-name", { merchantEntityId: AMZN }),
+      row("csv"), // imported Amazon row: matched by name
+      row("yours", { merchantEntityId: AMZN, classificationSource: "user" }),
+      row("gone", { merchantEntityId: AMZN, removed: true }),
+      row("pay", {
+        merchantEntityId: AMZN,
+        type: "income",
+        category: "Income",
+      }),
+      row("done", {
+        merchantEntityId: AMZN,
+        category: "Gifts",
+        classificationSource: "rule",
+      }),
+      row("prime", { merchant: "Prime Video", merchantEntityId: "prime" }),
+      row("other-name", { merchant: "Target" }),
+    ];
+    const learned = learnRule([], {
+      pattern: "amazon",
+      merchant: "Amazon",
+      category: "Gifts",
+      merchantEntityId: AMZN,
+    });
+    expect(ruleTargets([], learned, rows)).toEqual([
+      "variant",
+      "same-name",
+      "csv",
+    ]);
+    // A row named Amazon whose identity has its own rule belongs to that rule.
+    const primeRule = rule({
+      id: "p",
+      pattern: "prime video",
+      merchantEntityId: "prime",
+    });
+    expect(
+      ruleTargets([primeRule], learned, [
+        ...rows,
+        row("prime-named-amazon", { merchantEntityId: "prime" }),
+      ]),
+    ).toEqual(["variant", "same-name", "csv"]);
+    // A text-only rule (no identity) matches by name only, as before.
+    expect(
+      ruleTargets(
+        [],
+        learnRule([], { ...learned, merchantEntityId: null }),
+        rows,
+      ),
+    ).toEqual(["same-name", "csv"]);
   });
 });
 describe("questions", () => {
