@@ -163,6 +163,9 @@ export default function SettingsPage() {
                     <div>
                       <strong>{r.merchant}</strong>
                       <small>Matches “{r.pattern}”</small>
+                      {r.merchantEntityId && (
+                        <small>Matches all names for this merchant</small>
+                      )}
                     </div>
                     <select
                       aria-label={"Category for " + r.merchant}
