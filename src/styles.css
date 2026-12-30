@@ -1610,6 +1610,10 @@ main {
   margin: -4px 0 0 var(--space-6);
   color: var(--muted);
 }
+.checkbox-stack .rule-scope {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
 .detail-list {
   display: grid;
   grid-template-columns: 130px 1fr;

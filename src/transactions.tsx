@@ -663,7 +663,7 @@ function TransactionForm({
   const rulePreview = useQuery({
     queryKey: ["rule-preview", ruleMerchant, ruleCategory, t?.id],
     queryFn: () =>
-      api<{ pattern: string; count: number }>(
+      api<{ pattern: string; merchantEntityId: string | null; count: number }>(
         // excludeId leaves out the row being edited: saving makes it your own choice, so it is
         // not one of the past rows the rule would refile.
         `/rules/preview?${new URLSearchParams({ merchant: ruleMerchant, category: ruleCategory, ...(t ? { excludeId: t.id } : {}) })}`,
@@ -1076,6 +1076,14 @@ function TransactionForm({
               <input type="checkbox" {...register("learn")} />
               Always use this category for this merchant
             </label>
+            {learn && rulePreview.data && (
+              // What the rule will match, as the server will save it (it may be an existing rule).
+              <p className="sub-option rule-scope">
+                {rulePreview.data.merchantEntityId
+                  ? `Applies to every name your bank uses for this merchant, and to imports matching “${rulePreview.data.pattern}”.`
+                  : `Applies to transactions matching “${rulePreview.data.pattern}”.`}
+              </p>
+            )}
             {pastCount > 0 && (
               <label className="sub-option">
                 <input type="checkbox" {...register("applyToPast")} />
