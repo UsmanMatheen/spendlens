@@ -81,7 +81,9 @@ test("two bank names for one merchant group, filter, and share one rule", async 
   await expect(
     dialog.getByText(/Applies to every name your bank uses for this merchant/),
   ).toBeVisible();
-  const past = dialog.getByLabel(/Also update 2 past transactions/);
+  const past = dialog.getByLabel(
+    "Also update 2 past transactions from this merchant (all its names)",
+  );
   await expect(past).toBeVisible();
   await past.check();
   await dialog.getByRole("button", { name: /Save/ }).click();
