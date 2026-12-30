@@ -1,0 +1,135 @@
+{
+  "_comment": "A /transactions/sync page in the shape Plaid Sandbox returns (PFCv2, with merchant_entity_id, logo_url, website and counterparties). Merchant names follow Sandbox's standard data; entity ids are synthetic. The two Uber rows and the two Amazon rows are name variants that share one merchant_entity_id; the CD deposit has none, as in Sandbox.",
+  "added": [
+    {
+      "transaction_id": "sbx-uber-1",
+      "account_id": "plaid-account",
+      "pending_transaction_id": null,
+      "date": "2026-09-02",
+      "authorized_date": "2026-09-01",
+      "name": "Uber 063015 SF**POOL**",
+      "merchant_name": "Uber",
+      "merchant_entity_id": "eyg8o776k0QmEgVMAmBnJm6wVLDR3v76bEBoz",
+      "logo_url": "https://plaid-merchant-logos.plaid.com/uber_1060.png",
+      "website": "uber.com",
+      "amount": 5.4,
+      "iso_currency_code": "USD",
+      "pending": false,
+      "payment_channel": "online",
+      "counterparties": [
+        {
+          "name": "Uber",
+          "type": "merchant",
+          "entity_id": "eyg8o776k0QmEgVMAmBnJm6wVLDR3v76bEBoz",
+          "confidence_level": "VERY_HIGH"
+        }
+      ],
+      "personal_finance_category": {
+        "primary": "TRANSPORTATION",
+        "detailed": "TRANSPORTATION_TAXIS_AND_RIDE_SHARES",
+        "confidence_level": "VERY_HIGH"
+      }
+    },
+    {
+      "transaction_id": "sbx-uber-2",
+      "account_id": "plaid-account",
+      "pending_transaction_id": null,
+      "date": "2026-09-09",
+      "authorized_date": "2026-09-08",
+      "name": "Uber 072515 SF**POOL**",
+      "merchant_name": "Uber",
+      "merchant_entity_id": "eyg8o776k0QmEgVMAmBnJm6wVLDR3v76bEBoz",
+      "logo_url": "https://plaid-merchant-logos.plaid.com/uber_1060.png",
+      "website": "uber.com",
+      "amount": 6.33,
+      "iso_currency_code": "USD",
+      "pending": false,
+      "payment_channel": "online",
+      "personal_finance_category": {
+        "primary": "TRANSPORTATION",
+        "detailed": "TRANSPORTATION_TAXIS_AND_RIDE_SHARES",
+        "confidence_level": "VERY_HIGH"
+      }
+    },
+    {
+      "transaction_id": "sbx-amzn-1",
+      "account_id": "plaid-account",
+      "pending_transaction_id": null,
+      "date": "2026-09-04",
+      "name": "AMZN Mktp US*2K4",
+      "merchant_name": "Amazon",
+      "merchant_entity_id": "Bk6sJ4m4gVWQ1YtZo2yYqGFgdLSfQHrxPqzC",
+      "logo_url": "https://plaid-merchant-logos.plaid.com/amazon_42.png",
+      "website": "amazon.com",
+      "amount": 23.99,
+      "iso_currency_code": "USD",
+      "pending": false,
+      "personal_finance_category": {
+        "primary": "GENERAL_MERCHANDISE",
+        "detailed": "GENERAL_MERCHANDISE_ONLINE_MARKETPLACES",
+        "confidence_level": "VERY_HIGH"
+      }
+    },
+    {
+      "transaction_id": "sbx-amzn-2",
+      "account_id": "plaid-account",
+      "pending_transaction_id": null,
+      "date": "2026-09-12",
+      "name": "Amazon.com",
+      "merchant_name": "Amazon",
+      "merchant_entity_id": "Bk6sJ4m4gVWQ1YtZo2yYqGFgdLSfQHrxPqzC",
+      "logo_url": "https://plaid-merchant-logos.plaid.com/amazon_42.png",
+      "website": "amazon.com",
+      "amount": 41.5,
+      "iso_currency_code": "USD",
+      "pending": false,
+      "personal_finance_category": {
+        "primary": "GENERAL_MERCHANDISE",
+        "detailed": "GENERAL_MERCHANDISE_ONLINE_MARKETPLACES",
+        "confidence_level": "HIGH"
+      }
+    },
+    {
+      "transaction_id": "sbx-climb-1",
+      "account_id": "plaid-account",
+      "pending_transaction_id": null,
+      "date": "2026-09-05",
+      "name": "Touchstone Climbing",
+      "merchant_name": "Touchstone",
+      "merchant_entity_id": "4Kz2Rgw7rYA7nXbC2Lq8bxkZWm9pUtyhYg8M",
+      "logo_url": null,
+      "website": null,
+      "amount": 78.5,
+      "iso_currency_code": "USD",
+      "pending": false,
+      "personal_finance_category": {
+        "primary": "ENTERTAINMENT",
+        "detailed": "ENTERTAINMENT_SPORTING_EVENTS_AMUSEMENT_PARKS_AND_MUSEUMS",
+        "confidence_level": "MEDIUM"
+      }
+    },
+    {
+      "transaction_id": "sbx-cd-1",
+      "account_id": "plaid-account",
+      "pending_transaction_id": null,
+      "date": "2026-09-06",
+      "name": "CD DEPOSIT .INITIAL.",
+      "merchant_name": null,
+      "merchant_entity_id": null,
+      "logo_url": null,
+      "website": null,
+      "amount": 1000,
+      "iso_currency_code": "USD",
+      "pending": false,
+      "personal_finance_category": {
+        "primary": "TRANSFER_OUT",
+        "detailed": "TRANSFER_OUT_SAVINGS",
+        "confidence_level": "LOW"
+      }
+    }
+  ],
+  "modified": [],
+  "removed": [],
+  "next_cursor": "sandbox-cursor-1",
+  "has_more": false
+}

@@ -431,6 +431,9 @@ export async function ingest(
     postedDate: input.postedDate ?? null,
     description: redact(input.description),
     ...classification,
+    // Only the bank knows a merchant's identity; a client-sent id on a CSV or manual row is ignored.
+    merchantEntityId:
+      input.sourceType === "plaid" ? (input.merchantEntityId ?? null) : null,
     amountCents: input.amountCents,
     personalCents: newShare,
     currency: input.currency,

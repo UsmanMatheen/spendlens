@@ -50,6 +50,7 @@ function tx(overrides: Partial<Transaction> = {}): Transaction {
     postedDate: null,
     description: "PATEL BROS 1234",
     merchant: "Patel Brothers",
+    merchantEntityId: null,
     amountCents: 10000,
     personalCents: 10000,
     currency: "USD",

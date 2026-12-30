@@ -8,6 +8,7 @@ import { database } from "../worker/store";
 import * as s from "../worker/schema";
 import { encryptToken } from "../worker/crypto";
 import { eq } from "drizzle-orm";
+import { readFileSync } from "node:fs";
 const envBase = {
   PLAID_ENV: "sandbox",
   PLAID_CLIENT_ID: "fixture-client",
@@ -185,6 +186,53 @@ describe("Plaid synchronization against SQLite", () => {
       .where(eq(s.plaidItems.id, "item"))
       .get();
     expect(item?.cursor).toBe("cursor-4");
+  });
+  it("stores Plaid's merchant identity from a Sandbox-shaped page, and backfills it on a modified row", async () => {
+    const page = JSON.parse(
+      readFileSync("tests/fixtures/plaid-sandbox-sync.json", "utf8"),
+    );
+    // An older row synced before the column existed: same Plaid id, no entity yet.
+    const legacy = { ...transaction("old-row"), merchant_entity_id: undefined };
+    let step = 0;
+    const provider = new PlaidProvider(env, (async (url) => {
+      if (String(url).endsWith("/accounts/get"))
+        return response({ accounts: [{ ...account, type: "depository" }] });
+      step++;
+      if (step === 1)
+        return response({ ...page, added: [...page.added, legacy] });
+      return response({
+        added: [],
+        modified: [
+          { ...legacy, merchant_entity_id: "patel-entity", amount: 11 },
+        ],
+        removed: [],
+        next_cursor: "sandbox-cursor-2",
+        has_more: false,
+      });
+    }) as typeof fetch);
+    await syncItem(env, "user", "item", provider);
+    const db = database(env.DB);
+    const byId = async () =>
+      new Map(
+        (await db.select().from(s.transactions)).map((r) => [r.sourceId, r]),
+      );
+    let rows = await byId();
+    expect(rows.get("sbx-amzn-1")?.merchantEntityId).toBe(
+      "Bk6sJ4m4gVWQ1YtZo2yYqGFgdLSfQHrxPqzC",
+    );
+    expect(rows.get("sbx-amzn-2")?.merchantEntityId).toBe(
+      rows.get("sbx-amzn-1")?.merchantEntityId,
+    );
+    expect(rows.get("sbx-uber-1")?.merchantEntityId).toBe(
+      rows.get("sbx-uber-2")?.merchantEntityId,
+    );
+    expect(rows.get("sbx-cd-1")?.merchantEntityId).toBeNull();
+    expect(rows.get("old-row")?.merchantEntityId).toBeNull();
+    // Plaid resends a modified row in full, so the identity arrives with it.
+    await syncItem(env, "user", "item", provider);
+    rows = await byId();
+    expect(rows.get("old-row")?.merchantEntityId).toBe("patel-entity");
+    expect(rows.get("old-row")?.amountCents).toBe(1100);
   });
   it("reuses kept history when a disconnected bank is connected again", async () => {
     const db = database(env.DB),

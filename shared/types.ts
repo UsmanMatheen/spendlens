@@ -100,6 +100,8 @@ export const transactionInput = z.object({
   postedDate: dateSchema.nullable().optional(),
   description: z.string().trim().min(1).max(500),
   merchant: z.string().trim().min(1).max(200).optional(),
+  /** Plaid's `merchant_entity_id`. Kept only for bank-sync rows (`ingest` drops it otherwise). */
+  merchantEntityId: z.string().trim().min(1).max(200).optional(),
   amountCents: centsSchema,
   currency: z.literal("USD").default("USD"),
   direction: z.enum(["debit", "credit"]).default("debit"),
@@ -144,6 +146,8 @@ export interface Transaction {
   postedDate: string | null;
   description: string;
   merchant: string;
+  /** Plaid's merchant identity: the same id for every name variant ("AMZN Mktp US*2K4", "Amazon.com"). Null for imported, hand-added and older rows. */
+  merchantEntityId: string | null;
   amountCents: number;
   personalCents: number;
   currency: string;
@@ -209,6 +213,8 @@ export interface Rule {
   userId: string;
   pattern: string;
   merchant: string;
+  /** Set when learned on a bank row with a Plaid merchant identity: the rule then matches every name the bank uses for this merchant, and its pattern still matches imported rows by name. */
+  merchantEntityId?: string | null;
   category: string;
   active: boolean;
   timesApplied: number;
