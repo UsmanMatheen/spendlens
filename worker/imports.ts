@@ -95,6 +95,7 @@ export function registerImports(app: App) {
           accountId: data.accountId,
           sourceType: data.sourceType,
           sourceId: undefined,
+          merchantEntityId: undefined,
         }),
       ),
       dates = rows.map((r) => r.date).sort(),

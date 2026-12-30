@@ -669,11 +669,13 @@ describe("real SQLite ledger integration", () => {
     // The row being edited, the past row; not the user's own choice, the removed row or other merchants.
     expect(await preview()).toEqual({
       pattern: "fresh meat factory",
+      merchantEntityId: null,
       count: 2,
     });
     // Leaving out the row being edited counts only the past rows.
     expect(await preview(edited.id)).toEqual({
       pattern: "fresh meat factory",
+      merchantEntityId: null,
       count: 1,
     });
     expect((await preview(foreign.id)).count).toBe(2);
@@ -712,6 +714,108 @@ describe("real SQLite ledger integration", () => {
       .where(eq(s.audit.action, "rule.applied"));
     expect(audit).toHaveLength(1);
     expect(audit[0].userId).toBe("u");
+  });
+  it("learns a rule for Plaid's merchant identity, so every name variant follows it", async () => {
+    const db = database(env.DB),
+      AMZN = "amzn-entity",
+      bank = (
+        sourceId: string,
+        description: string,
+        extra: Record<string, unknown> = {},
+      ) =>
+        ingest(
+          db,
+          "u",
+          input({ description, sourceId, merchantEntityId: AMZN, ...extra }),
+        );
+    const edited = await bank("a1", "AMZ MKTPLACE PMTS"),
+      variant = await bank("a2", "Bezos Retail 2K4", { date: "2026-09-01" }),
+      named = await bank("a3", "Amz Mktplace Pmts", {
+        date: "2026-08-01",
+        merchantEntityId: undefined,
+      }),
+      csv = await ingest(
+        db,
+        "u",
+        input({
+          description: "Bezos Retail 2K4",
+          sourceType: "csv",
+          sourceId: "c1",
+          date: "2026-07-01",
+          // A client cannot claim a merchant identity for an imported row.
+          merchantEntityId: AMZN,
+        }),
+      );
+    expect((await ownTransaction(db, "u", csv.id)).merchantEntityId).toBeNull();
+    const preview = async () =>
+      (await (
+        await req(
+          "/rules/preview?merchant=" +
+            encodeURIComponent("Amz Mktplace Pmts") +
+            "&category=Gifts&excludeId=" +
+            edited.id,
+        )
+      ).json()) as {
+        count: number;
+        pattern: string;
+        merchantEntityId: string | null;
+      };
+    // The variant by identity, the identity-less row by name; not the CSV row with another name.
+    expect(await preview()).toEqual({
+      pattern: "amz mktplace pmts",
+      merchantEntityId: AMZN,
+      count: 2,
+    });
+    const response = await req("/transactions/" + edited.id, "PATCH", {
+      category: "Gifts",
+      learn: true,
+      applyToPast: true,
+    });
+    expect(
+      ((await response.json()) as { appliedToPast: number }).appliedToPast,
+    ).toBe(2);
+    const category = async (id: string) =>
+      (await ownTransaction(db, "u", id)).category;
+    expect(await category(variant.id)).toBe("Gifts");
+    expect(await category(named.id)).toBe("Gifts");
+    expect(await category(csv.id)).not.toBe("Gifts");
+    // A new row under yet another name is filed by the rule when it syncs.
+    const next = await bank("a4", "AMAZON PRIME*XY12");
+    expect(await ownTransaction(db, "u", next.id)).toMatchObject({
+      category: "Gifts",
+      classificationSource: "rule",
+    });
+    // Teaching it again on a variant updates the same rule instead of adding one.
+    await req("/transactions/" + variant.id, "PATCH", {
+      category: "Clothing",
+      learn: true,
+    });
+    const rules = (await (await req("/rules")).json()) as {
+      merchantEntityId: string | null;
+      pattern: string;
+      category: string;
+    }[];
+    expect(rules).toHaveLength(1);
+    expect(rules[0]).toMatchObject({
+      merchantEntityId: AMZN,
+      pattern: "amz mktplace pmts",
+      category: "Clothing",
+    });
+    // The transaction list finds the merchant under all its names: the identity's rows and the
+    // identity-less rows named like one of them (the CSV row shares the variant's name).
+    const listed = (await (
+      await req("/transactions?merchantEntityId=" + AMZN)
+    ).json()) as { rows: { id: string }[] };
+    expect(listed.rows.map((r) => r.id).sort()).toEqual(
+      [edited.id, variant.id, named.id, next.id, csv.id].sort(),
+    );
+    expect(
+      (
+        (await (
+          await req("/transactions?merchantEntityId=unknown")
+        ).json()) as { rows: unknown[] }
+      ).rows,
+    ).toHaveLength(0);
   });
   it("links proportional refunds and rejects excess refund totals", async () => {
     const db = database(env.DB);

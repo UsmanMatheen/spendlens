@@ -5,9 +5,9 @@ import {
   classifyOnAccount,
   refundNeedsReview,
   duplicateCandidate,
-  normalizeMerchant,
-  ruleFits,
+  ruleTargets,
   spendingTypes,
+  type LearnedRule,
 } from "../shared/ledger";
 import { personalShare, ratio, sum } from "../shared/money";
 import { redact } from "../shared/imports";
@@ -162,55 +162,47 @@ export function invalidateOp(db: DB, userId: string) {
     .set({ stale: true })
     .where(eq(s.snapshots.userId, userId));
 }
-/** The rule key for a merchant: the same normalized name `classify` compares rules against. */
-export const rulePattern = (merchant: string) =>
-  normalizeMerchant(merchant).toLowerCase();
+export { rulePattern } from "../shared/ledger";
 /**
- * Past rows a merchant rule would change: the user's own, not removed, not chosen by the user
- * (their choice always wins), with the rule's merchant, on the rule's side of the line (an
- * Income or Transfers rule refiles only income and transfer rows; a spending rule never moves
- * them, though it does move refunds, which sit with their purchase), and not already filed by
- * a rule under that category. `ruleFits` is the same guard `classify` uses for new rows.
+ * Past rows a learned merchant rule would refile (`ruleTargets` in shared/ledger.ts): matched by
+ * Plaid merchant identity or by name, never the user's own choice, on the rule's side of the line.
  */
 export async function pastRuleMatches(
   db: DB,
   userId: string,
-  pattern: string,
-  category: string,
+  learned: LearnedRule,
 ) {
-  const rows = await db
-    .select({
-      id: s.transactions.id,
-      merchant: s.transactions.merchant,
-      category: s.transactions.category,
-      source: s.transactions.classificationSource,
-      type: s.transactions.type,
-    })
-    .from(s.transactions)
-    .where(
-      and(
-        eq(s.transactions.userId, userId),
-        eq(s.transactions.removed, false),
-        ne(s.transactions.classificationSource, "user"),
+  const [rows, rules] = await Promise.all([
+    db
+      .select({
+        id: s.transactions.id,
+        merchant: s.transactions.merchant,
+        merchantEntityId: s.transactions.merchantEntityId,
+        category: s.transactions.category,
+        classificationSource: s.transactions.classificationSource,
+        type: s.transactions.type,
+        removed: s.transactions.removed,
+      })
+      .from(s.transactions)
+      .where(
+        and(
+          eq(s.transactions.userId, userId),
+          eq(s.transactions.removed, false),
+          ne(s.transactions.classificationSource, "user"),
+        ),
       ),
-    );
-  return rows
-    .filter(
-      (t) =>
-        rulePattern(t.merchant) === pattern &&
-        ruleFits(category, t.type) &&
-        (t.category !== category || t.source !== "rule"),
-    )
-    .map((t) => t.id);
+    db.select().from(s.rules).where(eq(s.rules.userId, userId)),
+  ]);
+  return ruleTargets(rules, learned, rows);
 }
 /** Files past rows under a merchant rule's category, in chunks that respect D1's bound-parameter limit. */
 export async function applyRuleToPast(
   db: DB,
   userId: string,
-  pattern: string,
-  category: string,
+  learned: LearnedRule,
 ) {
-  const ids = await pastRuleMatches(db, userId, pattern, category),
+  const { category, pattern } = learned,
+    ids = await pastRuleMatches(db, userId, learned),
     updatedAt = now(),
     ops: Operation[] = [];
   for (let i = 0; i < ids.length; i += 80)
@@ -352,6 +344,9 @@ export async function ingest(
           )
           .get();
   }
+  // Only the bank knows a merchant's identity; one sent with a CSV or manual row is ignored.
+  if (input.sourceType !== "plaid" && input.merchantEntityId)
+    input = { ...input, merchantEntityId: undefined };
   const rules = context
     ? context.rules
     : await db.select().from(s.rules).where(eq(s.rules.userId, userId));
@@ -431,6 +426,7 @@ export async function ingest(
     postedDate: input.postedDate ?? null,
     description: redact(input.description),
     ...classification,
+    merchantEntityId: input.merchantEntityId ?? null,
     amountCents: input.amountCents,
     personalCents: newShare,
     currency: input.currency,

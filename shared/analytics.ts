@@ -61,11 +61,64 @@ export function changeBps(current: number, previous: number): number | null {
   if (previous < minComparisonBaseCents || previous * 10 < current) return null;
   return ratio(current - previous, 10000, previous);
 }
+type MerchantRow = Pick<Transaction, "merchant"> & {
+  merchantEntityId?: string | null;
+};
+/**
+ * One merchant per Plaid merchant identity, so "AMZN Mktp US*2K4" and "Amazon.com" are one
+ * place (FINANCIAL_CALCULATIONS.md, "Merchants"). A row without an identity joins the
+ * identity whose rows carry its name, when exactly one does (an imported "Amazon" next to bank
+ * rows named Amazon); otherwise it groups by name, case ignored. The display name is the name
+ * the identity's rows use most (the bank's merchant name), else the most common spelling;
+ * ties go to the first in code-point order, the same on every device. Every name seen is kept in `names`.
+ */
+export function merchantGroups(rows: MerchantRow[]) {
+  const lower = (t: MerchantRow) => t.merchant.toLowerCase(),
+    entitiesByName = new Map<string, Set<string>>();
+  for (const t of rows)
+    if (t.merchantEntityId)
+      entitiesByName.set(
+        lower(t),
+        (entitiesByName.get(lower(t)) ?? new Set()).add(t.merchantEntityId),
+      );
+  const entityOf = (t: MerchantRow) => {
+    if (t.merchantEntityId) return t.merchantEntityId;
+    const ids = entitiesByName.get(lower(t));
+    return ids?.size === 1 ? [...ids][0] : null;
+  };
+  const key = (t: MerchantRow) => {
+    const id = entityOf(t);
+    return id ? "id:" + id : "name:" + lower(t);
+  };
+  // Names counted per group; for an identity, only its own rows' names choose the display name.
+  const counts = new Map<string, Map<string, number>>(),
+    names = new Map<string, Set<string>>();
+  for (const t of rows) {
+    const k = key(t);
+    names.set(k, (names.get(k) ?? new Set()).add(t.merchant));
+    if (k.startsWith("id:") && !t.merchantEntityId) continue;
+    const c = counts.get(k) ?? new Map<string, number>();
+    counts.set(k, c.set(t.merchant, (c.get(t.merchant) ?? 0) + 1));
+  }
+  // Every identity group has rows of its own, so every group has counted names.
+  const pick = (k: string) =>
+    [...counts.get(k)!].sort(
+      (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1),
+    )[0][0];
+  return {
+    key,
+    /** Plaid's merchant identity for a row's group, or null when it groups by name. */
+    entityOf,
+    name: (k: string) => pick(k),
+    names: (k: string) => [...(names.get(k) ?? [])].sort(),
+  };
+}
 export function detectRecurring(
   transactions: Transaction[],
   asOf: string,
 ): Recurring[] {
-  const grouped = new Map<string, Transaction[]>();
+  const grouped = new Map<string, Transaction[]>(),
+    merchants = merchantGroups(transactions);
   for (const t of transactions) {
     if (
       t.date > asOf ||
@@ -76,7 +129,7 @@ export function detectRecurring(
       !spendingTypes.has(t.type)
     )
       continue;
-    const key = t.merchant + "|" + t.accountId;
+    const key = merchants.key(t) + "|" + t.accountId;
     grouped.set(key, [...(grouped.get(key) ?? []), t]);
   }
   const result: Recurring[] = [];
@@ -143,7 +196,7 @@ export function detectRecurring(
     // A missing expected payment is overdue, not evidence of an endless active subscription.
     if (Date.parse(asOf) - next.getTime() > 45 * 86400000) continue;
     result.push({
-      merchant: last.merchant,
+      merchant: merchants.name(merchants.key(last)),
       category: last.category,
       amountCents: last.amountCents,
       personalCents: last.personalCents,
@@ -375,14 +428,22 @@ export function analyze(
       netRefundCents: totals.netRefundCents,
     };
   });
-  const merchantData = [...new Set(current.map((t) => t.merchant))]
-    .map((merchant) => {
-      const rows = current.filter(
-          (t) => t.merchant === merchant && spend(t, true, includePending) > 0,
-        ),
+  // Grouped by Plaid merchant identity when there is one, so name variants are one place.
+  const merchants = merchantGroups(transactions),
+    byMerchant = new Map<string, Transaction[]>();
+  for (const t of current)
+    byMerchant.set(merchants.key(t), [
+      ...(byMerchant.get(merchants.key(t)) ?? []),
+      t,
+    ]);
+  const merchantData = [...byMerchant]
+    .map(([key, all]) => {
+      const rows = all.filter((t) => spend(t, true, includePending) > 0),
         amount = total(rows, true, includePending);
       return {
-        merchant,
+        merchant: merchants.name(key),
+        merchantEntityId: merchants.entityOf(all[0]),
+        names: merchants.names(key),
         amountCents: amount,
         count: rows.length,
         averageCents: rows.length ? ratio(amount, 1, rows.length) : 0,

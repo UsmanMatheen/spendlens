@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { bodyLimit } from "hono/body-limit";
-import { and, eq, desc, gte, lte, or, sql, inArray } from "drizzle-orm";
+import { and, eq, desc, gte, lte, or, sql, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Env } from "./env";
 import { auth } from "./auth";
@@ -45,7 +45,7 @@ import {
   monthDays,
   todayFor,
 } from "../shared/analytics";
-import { reconcileCreate, reconcileEdit } from "../shared/ledger";
+import { learnRule, reconcileCreate, reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -330,6 +330,17 @@ app.get("/api/transactions", async (c) => {
     q.category ? eq(s.transactions.category, q.category) : undefined,
     q.account ? eq(s.transactions.accountId, q.account) : undefined,
     q.review === "true" ? eq(s.transactions.review, true) : undefined,
+    // One merchant across its names (merchantGroups): rows with this Plaid identity, plus rows
+    // without one whose name, case ignored, belongs to this identity and no other.
+    q.merchantEntityId
+      ? or(
+          eq(s.transactions.merchantEntityId, q.merchantEntityId.slice(0, 200)),
+          and(
+            isNull(s.transactions.merchantEntityId),
+            sql`lower(${s.transactions.merchant}) in (select lower(merchant) from transactions where user_id = ${uid} and merchant_entity_id is not null group by lower(merchant) having count(distinct merchant_entity_id) = 1 and max(merchant_entity_id) = ${q.merchantEntityId.slice(0, 200)})`,
+          ),
+        )
+      : undefined,
     q.search
       ? or(
           sql`instr(lower(${s.transactions.merchant}),${q.search.toLowerCase().slice(0, 200)})>0`,
@@ -566,17 +577,30 @@ async function editTransaction(
   let appliedToPast: number | undefined;
   if (learn) {
     const merchant = value.merchant ?? old.merchant,
-      category = coherent.category,
-      pattern = rulePattern(merchant);
-    await db
-      .insert(s.rules)
-      .values({ id: newId(), userId: uid, pattern, merchant, category })
-      .onConflictDoUpdate({
-        target: [s.rules.userId, s.rules.pattern],
-        set: { merchant, category, active: true },
-      });
+      // One rule per merchant: the row's Plaid identity, else its name (learnRule).
+      learned = learnRule(
+        await db.select().from(s.rules).where(eq(s.rules.userId, uid)),
+        {
+          pattern: rulePattern(merchant),
+          merchant,
+          category: coherent.category,
+          merchantEntityId: old.merchantEntityId,
+        },
+      );
+    const { id: existingId, ...fields } = learned,
+      ruleId = existingId ?? newId();
+    if (existingId)
+      await db
+        .update(s.rules)
+        .set({ ...fields, active: true })
+        .where(and(eq(s.rules.userId, uid), eq(s.rules.id, ruleId)));
+    else
+      await db.insert(s.rules).values({ id: ruleId, userId: uid, ...fields });
     if (applyToPast)
-      appliedToPast = await applyRuleToPast(db, uid, pattern, category);
+      appliedToPast = await applyRuleToPast(db, uid, {
+        ...learned,
+        id: ruleId,
+      });
   }
   if (refundPurchaseId) await linkRefund(db, uid, id, refundPurchaseId);
   else if (ownLink) await refreshRefundShares(db, uid, ownLink.purchaseId);
@@ -960,17 +984,36 @@ app.get("/api/rules/preview", async (c) => {
         category: c.req.query("category"),
         excludeId: c.req.query("excludeId"),
       }),
-    pattern = rulePattern(merchant);
-  return c.json({
-    pattern,
-    count: (
-      await pastRuleMatches(
-        database(c.env.DB),
-        c.get("userId"),
-        pattern,
+    db = database(c.env.DB),
+    uid = c.get("userId");
+  // The row being edited supplies Plaid's merchant identity, as saving the rule would use it.
+  const row = excludeId
+      ? await db
+          .select({ merchantEntityId: s.transactions.merchantEntityId })
+          .from(s.transactions)
+          .where(
+            and(
+              eq(s.transactions.userId, uid),
+              eq(s.transactions.id, excludeId),
+            ),
+          )
+          .get()
+      : undefined,
+    learned = learnRule(
+      await db.select().from(s.rules).where(eq(s.rules.userId, uid)),
+      {
+        pattern: rulePattern(merchant),
+        merchant,
         category,
-      )
-    ).filter((id) => id !== excludeId).length,
+        merchantEntityId: row?.merchantEntityId,
+      },
+    );
+  return c.json({
+    pattern: learned.pattern,
+    merchantEntityId: learned.merchantEntityId,
+    count: (await pastRuleMatches(db, uid, learned)).filter(
+      (id) => id !== excludeId,
+    ).length,
   });
 });
 app.patch("/api/rules/:id", async (c) => {

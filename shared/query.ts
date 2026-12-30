@@ -1,4 +1,4 @@
-import { iso, shiftMonth, monthDays } from "./analytics";
+import { iso, shiftMonth, monthDays, merchantGroups } from "./analytics";
 import { moved, spend, spending, spendingTypes } from "./ledger";
 import { cents, sum } from "./money";
 import {
@@ -108,12 +108,22 @@ export function matchQuery(query: FinancialQuery, rows: Transaction[]) {
   const movement = (nonSpendingCategories as readonly string[]).includes(
     query.category ?? "",
   );
+  // A merchant question covers every name of that merchant: rows whose name contains it, and
+  // every row of the same Plaid merchant identity ("Amazon" also finds "AMZN Mktp US*2K4").
+  const merchants = merchantGroups(rows),
+    asked = query.merchant?.toLowerCase(),
+    places = new Set(
+      asked
+        ? rows
+            .filter((t) => t.merchant.toLowerCase().includes(asked))
+            .map(merchants.key)
+        : [],
+    );
   return rows
     .filter(
       (t) =>
         (!query.category || t.category === query.category) &&
-        (!query.merchant ||
-          t.merchant.toLowerCase().includes(query.merchant.toLowerCase())) &&
+        (!asked || places.has(merchants.key(t))) &&
         (!query.minCents || t.amountCents >= query.minCents) &&
         (!query.tag || t.tags.includes(query.tag)) &&
         (movement

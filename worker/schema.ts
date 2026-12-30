@@ -141,6 +141,8 @@ export const transactions = sqliteTable(
     postedDate: text("posted_date"),
     description: text("description").notNull(),
     merchant: text("merchant").notNull(),
+    /** Plaid's merchant identity (`merchant_entity_id`): one id for every name variant of a merchant. */
+    merchantEntityId: text("merchant_entity_id"),
     amountCents: integer("amount_cents").notNull(),
     personalCents: integer("personal_cents").notNull(),
     currency: text("currency").notNull(),
@@ -176,6 +178,7 @@ export const transactions = sqliteTable(
     index("tx_user_account_date").on(t.userId, t.accountId, t.date),
     index("tx_user_category_date").on(t.userId, t.category, t.date),
     index("tx_user_merchant").on(t.userId, t.merchant),
+    index("tx_user_merchant_entity").on(t.userId, t.merchantEntityId),
     uniqueIndex("tx_source_id").on(t.userId, t.sourceType, t.sourceId),
   ],
 );
@@ -208,11 +211,17 @@ export const rules = sqliteTable(
     userId: uid(),
     pattern: text("pattern").notNull(),
     merchant: text("merchant").notNull(),
+    /** Plaid's merchant identity, when the rule was learned on a bank row that had one. */
+    merchantEntityId: text("merchant_entity_id"),
     category: text("category").notNull(),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     timesApplied: integer("times_applied").notNull().default(0),
   },
-  (t) => [uniqueIndex("rule_pattern").on(t.userId, t.pattern)],
+  (t) => [
+    uniqueIndex("rule_pattern").on(t.userId, t.pattern),
+    // One rule per merchant identity. SQLite unique indexes allow many NULLs (text-only rules).
+    uniqueIndex("rule_entity").on(t.userId, t.merchantEntityId),
+  ],
 );
 export const budgets = sqliteTable(
   "budgets",

@@ -291,6 +291,107 @@ export function isCardPayment(description: string): boolean {
     (cardIssuers.test(description) && payWords.test(description))
   );
 }
+/** The rule key for a merchant name: the normalized name `classify` compares rules against. */
+export const rulePattern = (merchant: string) =>
+  normalizeMerchant(merchant).toLowerCase();
+type RuleKey = Pick<Rule, "pattern" | "merchantEntityId">;
+/**
+ * The active rule that speaks for a row: one learned for its Plaid merchant identity first (so
+ * "AMZN Mktp US*2K4" and "Amazon.com" share it), then one for its merchant name. Rows without an
+ * identity (imports, hand-added, older bank rows) match by name only. Whether the rule may file
+ * the row is still `ruleFits`.
+ */
+export function findRule<R extends RuleKey & { active: boolean }>(
+  rules: R[],
+  row: { merchantEntityId?: string | null; pattern: string },
+): R | undefined {
+  return (
+    (row.merchantEntityId
+      ? rules.find(
+          (r) => r.active && r.merchantEntityId === row.merchantEntityId,
+        )
+      : undefined) ?? rules.find((r) => r.active && r.pattern === row.pattern)
+  );
+}
+export interface LearnedRule {
+  /** The existing rule to update; undefined means insert a new one. */
+  id?: string;
+  pattern: string;
+  merchant: string;
+  category: string;
+  merchantEntityId: string | null;
+}
+/**
+ * What "remember this" saves, without ever making two rules for one merchant:
+ * - the rule already learned for the row's merchant identity is updated (its pattern is kept);
+ * - else the rule with the same name is updated, and gains the identity if it had none;
+ * - else a new rule is made, with the identity when the row has one.
+ */
+export function learnRule(
+  rules: (RuleKey & { id: string })[],
+  learned: {
+    pattern: string;
+    merchant: string;
+    category: string;
+    merchantEntityId?: string | null;
+  },
+): LearnedRule {
+  const entity = learned.merchantEntityId || null,
+    byEntity = entity
+      ? rules.find((r) => r.merchantEntityId === entity)
+      : undefined;
+  if (byEntity)
+    return {
+      ...learned,
+      id: byEntity.id,
+      pattern: byEntity.pattern,
+      merchantEntityId: entity,
+    };
+  const byPattern = rules.find((r) => r.pattern === learned.pattern);
+  return {
+    ...learned,
+    id: byPattern?.id,
+    merchantEntityId: byPattern?.merchantEntityId || entity,
+  };
+}
+/**
+ * Past rows a learned rule would refile: the ones it would speak for under `findRule` once saved
+ * (its identity or its name, unless another rule owns the row's identity), not removed, not your
+ * own choice, on the rule's side of the line (`ruleFits`), and not already filed by a rule under
+ * that category. Preview and apply-to-past both use this, so their counts agree.
+ */
+export function ruleTargets(
+  rules: (RuleKey & { id: string; active: boolean })[],
+  learned: LearnedRule,
+  rows: {
+    id: string;
+    merchant: string;
+    merchantEntityId: string | null;
+    category: string;
+    classificationSource: string;
+    type: Transaction["type"];
+    removed: boolean;
+  }[],
+): string[] {
+  const id = learned.id ?? "(new rule)",
+    rule = { ...learned, id, active: true },
+    after = learned.id
+      ? rules.map((r) => (r.id === id ? rule : r))
+      : [...rules, rule];
+  return rows
+    .filter(
+      (t) =>
+        !t.removed &&
+        t.classificationSource !== "user" &&
+        findRule(after, {
+          merchantEntityId: t.merchantEntityId,
+          pattern: rulePattern(t.merchant),
+        })?.id === id &&
+        ruleFits(learned.category, t.type) &&
+        (t.category !== learned.category || t.classificationSource !== "rule"),
+    )
+    .map((t) => t.id);
+}
 export function classify(input: TransactionInput, rules: Rule[] = []) {
   const merchant = normalizeMerchant(input.merchant ?? input.description),
     d = input.description;
@@ -308,9 +409,10 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
       type = "fee";
     else type = input.direction === "credit" ? "income" : "expense";
   }
-  const rule = rules.find(
-    (r) => r.active && r.pattern === merchant.toLowerCase(),
-  );
+  const rule = findRule(rules, {
+    merchantEntityId: input.merchantEntityId,
+    pattern: merchant.toLowerCase(),
+  });
   // Category path, most trusted first (documented in AI_PIPELINE.md):
   // 1 your choice, 2 your learned rule (only on its side of the line, see `ruleFits`), 3 the
   // type's own category (Income, Transfers, Fees & Interest), 4 a confident bank category (a keyword in the same family refines it),
