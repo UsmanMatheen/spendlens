@@ -737,7 +737,16 @@ export function Insights() {
                 key={m.merchant}
                 onClick={() =>
                   navigate(
-                    "/transactions?search=" + encodeURIComponent(m.merchant),
+                    "/transactions?" +
+                      new URLSearchParams(
+                        // A merchant with a bank identity opens every name it goes by.
+                        m.merchantEntityId
+                          ? {
+                              merchantEntityId: m.merchantEntityId,
+                              merchant: m.merchant,
+                            }
+                          : { search: m.merchant },
+                      ),
                   )
                 }
               >
@@ -748,6 +757,11 @@ export function Insights() {
                     {countOf(m.count, "purchase")} · {money(m.averageCents)}{" "}
                     average
                   </small>
+                  {alsoShownAs(m) && (
+                    <small className="also-shown" title={alsoShownAs(m)}>
+                      {alsoShownAs(m)}
+                    </small>
+                  )}
                 </div>
                 <strong>{money(m.amountCents)}</strong>
                 <ArrowUpRight size={16} />
@@ -934,6 +948,13 @@ export function Insights() {
       </Card>
     </>
   );
+}
+/** The other names the bank uses for a merchant, as "also shown as AMZN Mktp US, Amazon.com"; empty when there are none. */
+function alsoShownAs(m: { merchant: string; names?: string[] }) {
+  const others = (m.names ?? []).filter(
+    (n) => n.toLowerCase() !== m.merchant.toLowerCase(),
+  );
+  return others.length ? "also shown as " + others.join(", ") : "";
 }
 const weekdayNames = [
   "Sunday",

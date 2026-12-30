@@ -144,12 +144,15 @@ export function Transactions({ review = false }: { review?: boolean }) {
     [bulkCategory, setBulkCategory] = useState("Groceries");
   const search = params.get("search") ?? "",
     category = params.get("category") ?? "",
+    // One merchant across every name the bank uses for it (from "The places in your everyday").
+    merchantEntityId = params.get("merchantEntityId") ?? "",
+    merchantName = params.get("merchant") || "this merchant",
     // A search looks through every date unless the person set a date range themselves.
     allDates = !!search && !params.has("from") && !params.has("to"),
     from = params.get("from") ?? (allDates ? "" : month + "-01"),
     to = params.get("to") ?? (allDates ? "" : month + "-" + monthDays(month));
   const query = useData<TransactionPage>(
-    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : allDates ? {} : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
+    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(merchantEntityId ? { merchantEntityId } : {}), ...(review ? { review: "true" } : allDates ? {} : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
   );
   // What applying the bulk category would do to each selected row on this page (same rule as the
   // server), so type changes are announced and an impossible change is stopped before saving.
@@ -252,6 +255,26 @@ export function Transactions({ review = false }: { review?: boolean }) {
               </span>
             )}
           </div>
+        )}
+        {merchantEntityId && (
+          <p className="filter-chip" role="status">
+            Showing all names for {merchantName}
+            <button
+              type="button"
+              className="text-button"
+              aria-label={`Clear the ${merchantName} filter`}
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.delete("merchantEntityId");
+                next.delete("merchant");
+                setParams(next);
+                setPage(1);
+                setSelected(new Set());
+              }}
+            >
+              Clear
+            </button>
+          </p>
         )}
         {selected.size > 0 && (
           <>
