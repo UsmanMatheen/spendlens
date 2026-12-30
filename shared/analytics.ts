@@ -1,7 +1,42 @@
 import type { Transaction, Budget, Recurring } from "./types";
 import { total, spend, spending, spent, spendingTypes } from "./ledger";
 import { sum, median, ratio } from "./money";
+/**
+ * The UTC calendar date of `d`, for date arithmetic on noon-UTC dates. Never use it for
+ * "today": in the evening west of UTC it is already tomorrow. Use `localToday` or `todayFor`.
+ */
 export const iso = (d: Date) => d.toISOString().slice(0, 10);
+/**
+ * Today's date (YYYY-MM-DD) where the user is. Without a zone it is the runtime's local date:
+ * the device's in the browser, UTC in a Worker. With an IANA zone ("America/Chicago") it is
+ * that zone's date. Throws RangeError for an unknown zone; `todayFor` validates instead.
+ */
+export function localToday(now = new Date(), timeZone?: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const part = (type: string) => parts.find((p) => p.type === type)!.value;
+  return part("year") + "-" + part("month") + "-" + part("day");
+}
+/**
+ * Today on the server for a client-supplied IANA time zone (the `X-Timezone` header). A
+ * missing, malformed or unknown zone falls back to the UTC date.
+ */
+export function todayFor(
+  timeZone: string | null | undefined,
+  now = new Date(),
+) {
+  if (timeZone && timeZone.length <= 64 && /^[A-Za-z0-9_+\-/]+$/.test(timeZone))
+    try {
+      return localToday(now, timeZone);
+    } catch {
+      // Unknown zone: use UTC below.
+    }
+  return iso(now);
+}
 export const monthDays = (month: string) =>
   new Date(
     Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0),
@@ -126,7 +161,7 @@ export function analyze(
   transactions: Transaction[],
   budgets: Budget[],
   month: string,
-  today = iso(new Date()),
+  today = localToday(),
   weekStart = 1,
   excludeFixedNoSpend = false,
   includePending = false,

@@ -3,9 +3,9 @@ import type { Env } from "./env";
 import { database, ingest, newId, now } from "./store";
 import * as s from "./schema";
 import { transactionInput } from "../shared/types";
-import { shiftMonth, iso, monthDays } from "../shared/analytics";
+import { shiftMonth, monthDays } from "../shared/analytics";
 import { personalShare } from "../shared/money";
-export async function seedDemo(env: Env, userId: string) {
+export async function seedDemo(env: Env, userId: string, today: string) {
   const db = database(env.DB),
     existing = await db
       .select()
@@ -51,8 +51,7 @@ export async function seedDemo(env: Env, userId: string) {
       createdAt: now(),
     },
   ]);
-  const today = iso(new Date()),
-    current = today.slice(0, 7);
+  const current = today.slice(0, 7);
   for (let back = 3; back >= 0; back--) {
     const month = shiftMonth(current, -back),
       last = back ? monthDays(month) : Number(today.slice(8));

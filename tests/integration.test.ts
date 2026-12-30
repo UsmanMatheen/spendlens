@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, it, expect } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { testDatabase } from "./d1";
 import {
@@ -478,6 +478,67 @@ describe("real SQLite ledger integration", () => {
       await req("/query", "POST", { question: "clothing last month" })
     ).json()) as { totalCents: number; netRefundCents: number };
     expect(shopping).toMatchObject({ totalCents: 0, netRefundCents: 15000 });
+  });
+  it("uses the client's time zone for today, and UTC without one", async () => {
+    const zoned = (path: string, timeZone?: string, init: RequestInit = {}) =>
+      app.request(
+        "http://localhost:5173/api" + path,
+        {
+          ...init,
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:5173",
+            ...(timeZone ? { "X-Timezone": timeZone } : {}),
+          },
+        },
+        env,
+      );
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 7pm on Dec 28 in Chicago is Dec 29 in UTC.
+      vi.setSystemTime(new Date("2026-12-29T01:00:00Z"));
+      const through = async (timeZone?: string) =>
+        (await (await zoned("/analytics", timeZone)).json()) as {
+          month: string;
+          through: string;
+          daysRemaining: number;
+        };
+      expect(await through("America/Chicago")).toMatchObject({
+        month: "2026-12",
+        through: "2026-12-28",
+        daysRemaining: 3,
+      });
+      expect(await through()).toMatchObject({ through: "2026-12-29" });
+      expect(await through("Not/AZone")).toMatchObject({
+        through: "2026-12-29",
+      });
+      // New Year's Eve evening in Chicago is still December, not January.
+      vi.setSystemTime(new Date("2027-01-01T03:00:00Z"));
+      expect(await through("America/Chicago")).toMatchObject({
+        month: "2026-12",
+        through: "2026-12-31",
+        daysRemaining: 0,
+      });
+      expect(await through()).toMatchObject({ month: "2027-01" });
+      // December is not yet complete there, so it cannot be finalized.
+      const early = await zoned("/snapshots", "America/Chicago", {
+        method: "POST",
+        body: JSON.stringify({ month: "2026-12" }),
+      });
+      expect(early.status).toBe(400);
+      const answer = (await (
+        await zoned("/query", "America/Chicago", {
+          method: "POST",
+          body: JSON.stringify({ question: "spending this month" }),
+        })
+      ).json()) as { query: { from: string; to: string } };
+      expect(answer.query).toMatchObject({
+        from: "2026-12-01",
+        to: "2026-12-31",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);

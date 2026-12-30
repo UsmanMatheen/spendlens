@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import type { Env } from "./env";
 import * as s from "./schema";
 import { database, ledgerRows } from "./store";
-import { iso, shiftMonth, monthDays } from "../shared/analytics";
+import { iso, shiftMonth, monthDays, todayFor } from "../shared/analytics";
 import { moved, spending } from "../shared/ledger";
 import { cents, sum } from "../shared/money";
 import {
@@ -25,7 +25,7 @@ export function registerReports(app: App) {
     const { question } = z
         .object({ question: z.string().trim().min(3).max(500) })
         .parse(await c.req.json()),
-      today = iso(new Date()),
+      today = todayFor(c.req.header("X-Timezone")),
       month = today.slice(0, 7),
       lower = question.toLowerCase();
     let from = month + "-01",
@@ -86,8 +86,8 @@ export function registerReports(app: App) {
     ];
     const namedMonth = monthNames.findIndex((name) => lower.includes(name));
     if (namedMonth >= 0) {
-      let year = new Date().getUTCFullYear();
-      if (namedMonth > new Date().getUTCMonth()) year--;
+      let year = Number(today.slice(0, 4));
+      if (namedMonth + 1 > Number(today.slice(5, 7))) year--;
       const m = year + "-" + String(namedMonth + 1).padStart(2, "0");
       query = { ...query, from: m + "-01", to: m + "-" + monthDays(m) };
     }

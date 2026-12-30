@@ -17,7 +17,13 @@ import {
   ruleFits,
   reconcileEdit,
 } from "../shared/ledger";
-import { analyze, changeBps, detectRecurring } from "../shared/analytics";
+import {
+  analyze,
+  changeBps,
+  detectRecurring,
+  localToday,
+  todayFor,
+} from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
 import {
   fromPlaid,
@@ -519,6 +525,48 @@ describe("analytics grounded in observed transactions", () => {
     );
     expect(a.previousCents).toBe(10000);
     expect(a.elapsed).toBe(31);
+  });
+});
+describe("today is the user's local date", () => {
+  // 7pm on Dec 28 in Chicago (UTC−6) is already Dec 29 in UTC.
+  const evening = new Date("2026-12-29T01:00:00Z");
+  it("reads the date in a time zone, not in UTC", () => {
+    expect(localToday(evening, "America/Chicago")).toBe("2026-12-28");
+    expect(localToday(evening, "UTC")).toBe("2026-12-29");
+    expect(localToday(evening, "Asia/Kolkata")).toBe("2026-12-29");
+    expect(localToday(evening, "Pacific/Kiritimati")).toBe("2026-12-29");
+    expect(localToday(evening, "Pacific/Pago_Pago")).toBe("2026-12-28");
+    // A month-end evening purchase stays in the month it was made.
+    expect(
+      localToday(new Date("2027-01-01T03:00:00Z"), "America/Chicago"),
+    ).toBe("2026-12-31");
+    expect(
+      localToday(new Date("2024-03-01T04:30:00Z"), "America/New_York"),
+    ).toBe("2024-02-29");
+  });
+  it("falls back to UTC for a missing or invalid zone from a client", () => {
+    expect(todayFor("America/Chicago", evening)).toBe("2026-12-28");
+    expect(todayFor(undefined, evening)).toBe("2026-12-29");
+    expect(todayFor(null, evening)).toBe("2026-12-29");
+    expect(todayFor("", evening)).toBe("2026-12-29");
+    expect(todayFor("Mars/Olympus_Mons", evening)).toBe("2026-12-29");
+    expect(todayFor("America/Chicago'; DROP TABLE", evening)).toBe(
+      "2026-12-29",
+    );
+    expect(todayFor("A".repeat(65), evening)).toBe("2026-12-29");
+  });
+  it("counts days left from the local date", () => {
+    const local = analyze(
+      [],
+      [],
+      "2026-12",
+      todayFor("America/Chicago", evening),
+    );
+    expect(local).toMatchObject({
+      through: "2026-12-28",
+      elapsed: 28,
+      daysRemaining: 3,
+    });
   });
 });
 describe("deterministic imports", () => {

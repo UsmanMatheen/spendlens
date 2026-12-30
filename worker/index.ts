@@ -38,7 +38,13 @@ import {
   spendingCategories,
   spendingCategorySchema,
 } from "../shared/types";
-import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
+import {
+  analyze,
+  shiftMonth,
+  iso,
+  monthDays,
+  todayFor,
+} from "../shared/analytics";
 import { reconcileCreate, reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
@@ -265,9 +271,8 @@ app.get("/api/bootstrap", async (c) => {
   });
 });
 app.get("/api/analytics", async (c) => {
-  const month = monthSchema.parse(
-      c.req.query("month") ?? iso(new Date()).slice(0, 7),
-    ),
+  const today = todayFor(c.req.header("X-Timezone")),
+    month = monthSchema.parse(c.req.query("month") ?? today.slice(0, 7)),
     accountId = c.req.query("account"),
     db = database(c.env.DB),
     uid = c.get("userId");
@@ -293,7 +298,7 @@ app.get("/api/analytics", async (c) => {
       rows,
       budgets,
       month,
-      iso(new Date()),
+      today,
       prefs?.weekStart,
       prefs?.excludeFixedNoSpend,
       c.req.query("pending") === "true",
@@ -1017,7 +1022,8 @@ app.post("/api/snapshots", async (c) => {
   const { month } = z.object({ month: monthSchema }).parse(await c.req.json()),
     db = database(c.env.DB),
     uid = c.get("userId");
-  if (month >= iso(new Date()).slice(0, 7))
+  const today = todayFor(c.req.header("X-Timezone"));
+  if (month >= today.slice(0, 7))
     throw new HTTPException(400, {
       message: "Finalize a completed calendar month",
     });
@@ -1031,7 +1037,7 @@ app.post("/api/snapshots", async (c) => {
       .select()
       .from(s.budgets)
       .where(eq(s.budgets.userId, uid));
-  const facts = analyze(rows, budgets, month);
+  const facts = analyze(rows, budgets, month, today);
   const id = newId();
   await db
     .insert(s.snapshots)
@@ -1176,7 +1182,7 @@ app.delete("/api/goals/:id", async (c) => {
 });
 app.post("/api/demo", async (c) => {
   if (c.env.DEMO_ENABLED !== "true") throw new HTTPException(404);
-  await seedDemo(c.env, c.get("userId"));
+  await seedDemo(c.env, c.get("userId"), todayFor(c.req.header("X-Timezone")));
   return c.json({ seeded: true });
 });
 app.get("/api/diagnostics", async (c) => {
