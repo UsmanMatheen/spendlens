@@ -38,6 +38,38 @@ export const total = (
   personal = true,
   includePending = false,
 ) => sum(ts.map((t) => spend(t, personal, includePending)));
+/**
+ * Spending for a set of rows, floored at zero per category. A category whose refunds exceed
+ * its purchases spent nothing: the excess is `netRefundCents`, never negative spending.
+ * `spentCents` is the sum of the floored categories, and `spentCents - netRefundCents` is the
+ * raw net (`total`), so periods still add up. Every figure shown as spending uses this.
+ */
+export function spending(
+  ts: Transaction[],
+  personal = true,
+  includePending = false,
+) {
+  const net = new Map<string, number[]>();
+  for (const t of ts) {
+    const amount = spend(t, personal, includePending);
+    if (amount) net.set(t.category, [...(net.get(t.category) ?? []), amount]);
+  }
+  const byCategory = new Map<string, number>(),
+    spent: number[] = [],
+    refunded: number[] = [];
+  for (const [category, amounts] of net) {
+    const value = sum(amounts);
+    byCategory.set(category, Math.max(0, value));
+    (value > 0 ? spent : refunded).push(Math.abs(value));
+  }
+  return { spentCents: sum(spent), netRefundCents: sum(refunded), byCategory };
+}
+/** Floored spending (`spending(...).spentCents`). */
+export const spent = (
+  ts: Transaction[],
+  personal = true,
+  includePending = false,
+) => spending(ts, personal, includePending).spentCents;
 export function normalizeMerchant(description: string): string {
   const d = description.replace(/\b\d{12,19}\b/g, "[redacted]").trim();
   const aliases: [RegExp, string][] = [

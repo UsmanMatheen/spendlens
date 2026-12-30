@@ -5,8 +5,8 @@ import { HTTPException } from "hono/http-exception";
 import type { Env } from "./env";
 import * as s from "./schema";
 import { database, ledgerRows } from "./store";
-import { iso, shiftMonth, monthDays } from "../shared/analytics";
-import { moved, total } from "../shared/ledger";
+import { iso, shiftMonth, monthDays, todayFor } from "../shared/analytics";
+import { moved, spending } from "../shared/ledger";
 import { cents, sum } from "../shared/money";
 import {
   categories,
@@ -25,7 +25,7 @@ export function registerReports(app: App) {
     const { question } = z
         .object({ question: z.string().trim().min(3).max(500) })
         .parse(await c.req.json()),
-      today = iso(new Date()),
+      today = todayFor(c.req.header("X-Timezone")),
       month = today.slice(0, 7),
       lower = question.toLowerCase();
     let from = month + "-01",
@@ -86,8 +86,8 @@ export function registerReports(app: App) {
     ];
     const namedMonth = monthNames.findIndex((name) => lower.includes(name));
     if (namedMonth >= 0) {
-      let year = new Date().getUTCFullYear();
-      if (namedMonth > new Date().getUTCMonth()) year--;
+      let year = Number(today.slice(0, 4));
+      if (namedMonth + 1 > Number(today.slice(5, 7))) year--;
       const m = year + "-" + String(namedMonth + 1).padStart(2, "0");
       query = { ...query, from: m + "-01", to: m + "-" + monthDays(m) };
     }
@@ -127,19 +127,32 @@ export function registerReports(app: App) {
     query = querySchema.parse(query);
     // Income and Transfers are never spending, so their answer is the money that moved.
     // Income is net: an income reversal going out (a payroll clawback) reduces it.
+    // Spending floors at zero per category, like every screen; refunds beyond a category's
+    // purchases are the net refund, reported beside it.
     const personal = query.metric === "personal",
-      amountOf = (rows: Transaction[]) =>
+      movement = (nonSpendingCategories as readonly string[]).includes(
+        query.category ?? "",
+      ),
+      answer = (rows: Transaction[]) =>
         query.category === "Income"
-          ? sum(
-              rows.map(
-                (t) => (t.direction === "debit" ? -1 : 1) * moved(t, personal),
+          ? {
+              totalCents: sum(
+                rows.map(
+                  (t) =>
+                    (t.direction === "debit" ? -1 : 1) * moved(t, personal),
+                ),
               ),
-            )
-          : (nonSpendingCategories as readonly string[]).includes(
-                query.category ?? "",
-              )
-            ? sum(rows.map((t) => moved(t, personal)))
-            : total(rows, personal);
+              netRefundCents: 0,
+            }
+          : movement
+            ? {
+                totalCents: sum(rows.map((t) => moved(t, personal))),
+                netRefundCents: 0,
+              }
+            : (({ spentCents, netRefundCents }) => ({
+                totalCents: spentCents,
+                netRefundCents,
+              }))(spending(rows, personal));
     const db = database(c.env.DB),
       rows = await ledgerRows(db, c.get("userId"), query.from, query.to),
       filtered = rows.filter(
@@ -165,7 +178,7 @@ export function registerReports(app: App) {
         previous + "-01",
         previousTo,
       );
-      previousCents = amountOf(
+      previousCents = answer(
         before.filter(
           (t) =>
             (!query.category || t.category === query.category) &&
@@ -176,11 +189,11 @@ export function registerReports(app: App) {
             (!query.minCents || t.amountCents >= query.minCents) &&
             (!query.tag || t.tags.includes(query.tag)),
         ),
-      );
+      ).totalCents;
     }
     return c.json({
       query,
-      totalCents: amountOf(filtered),
+      ...answer(filtered),
       previousCents,
       count: filtered.length,
       transactions: filtered.slice(0, 100),

@@ -1,7 +1,42 @@
 import type { Transaction, Budget, Recurring } from "./types";
-import { total, spend, spendingTypes } from "./ledger";
+import { total, spend, spending, spent, spendingTypes } from "./ledger";
 import { sum, median, ratio } from "./money";
+/**
+ * The UTC calendar date of `d`, for date arithmetic on noon-UTC dates. Never use it for
+ * "today": in the evening west of UTC it is already tomorrow. Use `localToday` or `todayFor`.
+ */
 export const iso = (d: Date) => d.toISOString().slice(0, 10);
+/**
+ * Today's date (YYYY-MM-DD) where the user is. Without a zone it is the runtime's local date:
+ * the device's in the browser, UTC in a Worker. With an IANA zone ("America/Chicago") it is
+ * that zone's date. Throws RangeError for an unknown zone; `todayFor` validates instead.
+ */
+export function localToday(now = new Date(), timeZone?: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const part = (type: string) => parts.find((p) => p.type === type)!.value;
+  return part("year") + "-" + part("month") + "-" + part("day");
+}
+/**
+ * Today on the server for a client-supplied IANA time zone (the `X-Timezone` header). A
+ * missing, malformed or unknown zone falls back to the UTC date.
+ */
+export function todayFor(
+  timeZone: string | null | undefined,
+  now = new Date(),
+) {
+  if (timeZone && timeZone.length <= 64 && /^[A-Za-z0-9_+\-/]+$/.test(timeZone))
+    try {
+      return localToday(now, timeZone);
+    } catch {
+      // Unknown zone: use UTC below.
+    }
+  return iso(now);
+}
 export const monthDays = (month: string) =>
   new Date(
     Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0),
@@ -126,7 +161,7 @@ export function analyze(
   transactions: Transaction[],
   budgets: Budget[],
   month: string,
-  today = iso(new Date()),
+  today = localToday(),
   weekStart = 1,
   excludeFixedNoSpend = false,
   includePending = false,
@@ -151,9 +186,13 @@ export function analyze(
   const history = transactions.filter(
     (t) => t.date >= shiftMonth(month, -3) + "-01" && t.date < month + "-01",
   );
-  const personal = total(current, true, includePending),
-    gross = total(current, false, includePending),
-    previousSpend = total(previous),
+  // Spending figures floor at zero per category; refunds beyond a category's purchases are
+  // reported as net refund instead (see FINANCIAL_CALCULATIONS.md, Spending).
+  const personalTotals = spending(current, true, includePending),
+    grossTotals = spending(current, false, includePending),
+    personal = personalTotals.spentCents,
+    gross = grossTotals.spentCents,
+    previousSpend = spent(previous),
     pending = sum(
       current.filter((t) => t.pending).map((t) => spend(t, true, true)),
     );
@@ -190,7 +229,7 @@ export function analyze(
     weekdaySums[new Date(t.date + "T12:00:00Z").getUTCDay()] += spend(t);
   let variableForecast = 0;
   const historyDays = sum(weekdayCounts),
-    currentVariable = total(current.filter((t) => !recurringIds.has(t.id)));
+    currentVariable = spent(current.filter((t) => !recurringIds.has(t.id)));
   for (let day = elapsed + 1; day <= days; day++) {
     const w = new Date(
       month + "-" + String(day).padStart(2, "0") + "T12:00:00Z",
@@ -213,7 +252,7 @@ export function analyze(
       "Medical",
       "Public Transit",
     ]);
-  const historyEssential = total(
+  const historyEssential = spent(
     historyVariable.filter((t) => necessities.has(t.category)),
   );
   const essentialReserve = historyDays
@@ -225,7 +264,7 @@ export function analyze(
             Math.max(
               0,
               b.amountCents -
-                total(current.filter((t) => t.category === b.category)),
+                spent(current.filter((t) => t.category === b.category)),
             ),
           ),
       );
@@ -245,10 +284,10 @@ export function analyze(
   const categoryData = categoryNames
     .map((category) => {
       const rows = current.filter((t) => t.category === category),
-        amount = total(rows, true, includePending),
-        before = total(previous.filter((t) => t.category === category));
+        amount = personalTotals.byCategory.get(category) ?? 0,
+        before = spent(previous.filter((t) => t.category === category));
       const historical = [1, 2, 3].map((i) =>
-        total(
+        spent(
           history.filter(
             (t) =>
               t.category === category &&
@@ -261,6 +300,7 @@ export function analyze(
       return {
         category,
         amountCents: amount,
+        netRefundCents: spending(rows, true, includePending).netRefundCents,
         previousCents: before,
         differenceCents: amount - before,
         changeBps: changeBps(amount, before),
@@ -269,67 +309,72 @@ export function analyze(
         count: rows.filter((t) => spend(t, true, includePending) > 0).length,
       };
     })
-    .filter((c) => c.amountCents || c.previousCents || c.historicalMedianCents)
+    .filter(
+      (c) =>
+        c.amountCents ||
+        c.netRefundCents ||
+        c.previousCents ||
+        c.historicalMedianCents,
+    )
     .sort((a, b) => b.amountCents - a.amountCents);
   const daily = Array.from({ length: days }, (_, i) => {
     const date = month + "-" + String(i + 1).padStart(2, "0"),
-      pd = prev + "-" + String(i + 1).padStart(2, "0");
-    return {
-      day: i + 1,
-      date,
-      amountCents: total(
+      pd = prev + "-" + String(i + 1).padStart(2, "0"),
+      day = spending(
         current.filter((t) => t.date === date),
         true,
         includePending,
-      ),
+      );
+    return {
+      day: i + 1,
+      date,
+      amountCents: day.spentCents,
+      netRefundCents: day.netRefundCents,
       previousCents:
         i + 1 <= monthDays(prev)
-          ? total(previous.filter((t) => t.date === pd))
+          ? spent(previous.filter((t) => t.date === pd))
           : 0,
       elapsed: i < elapsed,
     };
   });
-  let running = 0,
-    prior = 0;
+  // Month-to-date spending at each day, floored per category over the days so far, so the
+  // line ends at personalCents. A refund posting can make it dip, never below zero.
   const cumulative = daily.map((d) => {
-    running += d.amountCents;
-    prior += d.previousCents;
+    const pd = prev + d.date.slice(7);
     return {
       ...d,
-      current: d.elapsed ? running : null,
-      previous: d.elapsed ? prior : null,
+      current: d.elapsed
+        ? spent(
+            current.filter((t) => t.date <= d.date),
+            true,
+            includePending,
+          )
+        : null,
+      previous: d.elapsed ? spent(previous.filter((t) => t.date <= pd)) : null,
     };
   });
-  const weeks = new Map<
-    string,
-    {
-      week: string;
-      amountCents: number;
-      grossCents: number;
-      previousCents: number;
-    }
-  >();
+  // Days of the month grouped by the user's week start; each week floors on its own.
+  const weekDays = new Map<string, string[]>();
   for (const day of daily) {
     const date = new Date(day.date + "T12:00:00Z");
     date.setUTCDate(
       date.getUTCDate() - ((date.getUTCDay() - weekStart + 7) % 7),
     );
     const key = iso(date);
-    const row = weeks.get(key) ?? {
-      week: key,
-      amountCents: 0,
-      grossCents: 0,
-      previousCents: 0,
-    };
-    row.amountCents += day.amountCents;
-    row.grossCents += total(
-      current.filter((t) => t.date === day.date),
-      false,
-      includePending,
-    );
-    row.previousCents += day.previousCents;
-    weeks.set(key, row);
+    weekDays.set(key, [...(weekDays.get(key) ?? []), day.date]);
   }
+  const weeks = [...weekDays].map(([week, dates]) => {
+    const inWeek = current.filter((t) => dates.includes(t.date)),
+      priorDates = dates.map((d) => prev + d.slice(7)),
+      totals = spending(inWeek, true, includePending);
+    return {
+      week,
+      amountCents: totals.spentCents,
+      grossCents: spent(inWeek, false, includePending),
+      previousCents: spent(previous.filter((t) => priorDates.includes(t.date))),
+      netRefundCents: totals.netRefundCents,
+    };
+  });
   const merchantData = [...new Set(current.map((t) => t.merchant))]
     .map((merchant) => {
       const rows = current.filter(
@@ -362,7 +407,7 @@ export function analyze(
         ? Math.max(
             0,
             categoryBudget.amountCents -
-              total(current.filter((t) => t.category === category)),
+              spent(current.filter((t) => t.category === category)),
           )
         : discretionary;
     const fits = Math.min(
@@ -419,21 +464,21 @@ export function analyze(
   ).length;
   const heatmap = Array.from({ length: 7 }, (_, weekday) => ({
     weekday,
-    amountCents: total(
+    amountCents: spent(
       current.filter(
         (t) => new Date(t.date + "T12:00:00Z").getUTCDay() === weekday,
       ),
     ),
   }));
   const monthlyTrend = Array.from({ length: 12 }, (_, i) => {
-    const m = shiftMonth(month, i - 11);
+    const m = shiftMonth(month, i - 11),
+      rows = transactions.filter((t) => t.date.startsWith(m)),
+      totals = spending(rows);
     return {
       month: m,
-      amountCents: total(transactions.filter((t) => t.date.startsWith(m))),
-      grossCents: total(
-        transactions.filter((t) => t.date.startsWith(m)),
-        false,
-      ),
+      amountCents: totals.spentCents,
+      grossCents: spent(rows, false),
+      netRefundCents: totals.netRefundCents,
     };
   });
   return {
@@ -444,6 +489,8 @@ export function analyze(
     daysRemaining: days - elapsed,
     personalCents: personal,
     grossCents: gross,
+    netRefundCents: personalTotals.netRefundCents,
+    grossNetRefundCents: grossTotals.netRefundCents,
     previousCents: previousSpend,
     changeBps: changeBps(personal, previousSpend),
     pendingCents: pending,
@@ -466,7 +513,7 @@ export function analyze(
     categories: categoryData,
     daily,
     cumulative,
-    weeks: [...weeks.values()],
+    weeks,
     merchants: merchantData,
     recurring,
     upcoming,

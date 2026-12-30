@@ -16,6 +16,7 @@ import {
   ingestionContext,
   flushIngestion,
 } from "./store";
+import { todayFor } from "../shared/analytics";
 import { transactionInput, sourceSchema } from "../shared/types";
 import {
   classifyOnAccount,
@@ -387,7 +388,9 @@ export function registerImports(app: App) {
         .int()
         .min(2000)
         .max(2100)
-        .parse(form.get("year") ?? new Date().getFullYear());
+        .parse(
+          form.get("year") ?? todayFor(c.req.header("X-Timezone")).slice(0, 4),
+        );
     await ownAccount(db, uid, accountId);
     if (!(file instanceof File) || file.size > 8 * 1024 * 1024)
       throw new HTTPException(400, {

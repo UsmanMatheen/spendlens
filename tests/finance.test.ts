@@ -12,11 +12,18 @@ import {
   duplicateCandidate,
   normalizeMerchant,
   total,
+  spending,
   typeCategory,
   ruleFits,
   reconcileEdit,
 } from "../shared/ledger";
-import { analyze, changeBps, detectRecurring } from "../shared/analytics";
+import {
+  analyze,
+  changeBps,
+  detectRecurring,
+  localToday,
+  todayFor,
+} from "../shared/analytics";
 import { parseCSV, parseStatementText } from "../shared/imports";
 import {
   fromPlaid,
@@ -345,6 +352,170 @@ describe("analytics grounded in observed transactions", () => {
     expect(a.anomalies).toEqual([]);
     expect(a.monthlyTrend).toEqual(base.monthlyTrend);
   });
+  it("floors spending at zero per category and reports the excess refund separately", () => {
+    // QA repro: a new user whose only Clothing row is a refund larger than everything bought.
+    const rows = [
+      tx({
+        id: "w",
+        date: "2026-12-10",
+        merchant: "Whole Foods",
+        category: "Groceries",
+        amountCents: 8210,
+        personalCents: 8210,
+      }),
+      tx({
+        id: "s",
+        date: "2026-12-11",
+        merchant: "Starbucks",
+        category: "Coffee",
+        amountCents: 550,
+        personalCents: 550,
+      }),
+      tx({
+        id: "g",
+        date: "2026-12-12",
+        merchant: "Shell",
+        category: "Gas",
+        amountCents: 4000,
+        personalCents: 4000,
+      }),
+      tx({
+        id: "r",
+        date: "2026-12-13",
+        merchant: "Amazon",
+        category: "Clothing",
+        type: "refund",
+        direction: "credit",
+        amountCents: 15000,
+        personalCents: 15000,
+      }),
+    ];
+    const plan: Budget = {
+      id: "b",
+      userId: "u",
+      month: "2026-12",
+      category: "Overall",
+      amountCents: 0,
+      fixed: false,
+    };
+    const a = analyze(rows, [plan], "2026-12", "2026-12-28");
+    // Raw net is −$22.40; Clothing floors at $0 and its $150 excess is the net refund.
+    expect(total(rows)).toBe(-2240);
+    expect(a.personalCents).toBe(12760);
+    expect(a.grossCents).toBe(12760);
+    expect(a.netRefundCents).toBe(15000);
+    expect(a.grossNetRefundCents).toBe(15000);
+    expect(a.personalCents - a.netRefundCents).toBe(total(rows));
+    expect(a.categories.find((c) => c.category === "Clothing")).toMatchObject({
+      amountCents: 0,
+      netRefundCents: 15000,
+    });
+    expect(sum(a.categories.map((c) => c.amountCents))).toBe(a.personalCents);
+    expect(a.remainingCents).toBe(-12760);
+    expect(a.budgetState).toBe("No budget");
+    expect(a.projectionLowCents).toBeGreaterThanOrEqual(a.personalCents);
+    expect(a.projectionHighCents).toBeGreaterThanOrEqual(a.projectionLowCents);
+    for (const series of [a.daily, a.weeks, a.monthlyTrend, a.heatmap])
+      for (const row of series)
+        expect(row.amountCents).toBeGreaterThanOrEqual(0);
+    for (const row of a.weeks) expect(row.grossCents).toBeGreaterThanOrEqual(0);
+    expect(a.daily[12]).toMatchObject({
+      amountCents: 0,
+      netRefundCents: 15000,
+    });
+    // Each period floors on its own; spending minus net refund still adds up across periods.
+    expect(sum(a.daily.map((d) => d.amountCents - d.netRefundCents))).toBe(
+      -2240,
+    );
+    expect(sum(a.weeks.map((w) => w.amountCents - w.netRefundCents))).toBe(
+      -2240,
+    );
+    expect(a.monthlyTrend.at(-1)).toMatchObject({
+      amountCents: 12760,
+      netRefundCents: 15000,
+    });
+    // The cumulative line ends at the month's figure and never goes below zero.
+    expect(a.cumulative.at(27)!.current).toBe(12760);
+    expect(
+      Math.min(...a.cumulative.filter((d) => d.elapsed).map((d) => d.current!)),
+    ).toBeGreaterThanOrEqual(0);
+  });
+  it("nets a refund inside its own category before flooring", () => {
+    const rows = [
+      tx({
+        id: "p",
+        date: "2026-12-05",
+        merchant: "Amazon",
+        category: "Clothing",
+        amountCents: 20000,
+        personalCents: 20000,
+      }),
+      tx({
+        id: "r",
+        date: "2026-12-13",
+        merchant: "Amazon",
+        category: "Clothing",
+        type: "refund",
+        direction: "credit",
+        amountCents: 5000,
+        personalCents: 5000,
+      }),
+      tx({
+        id: "q",
+        date: "2026-11-20",
+        merchant: "Amazon",
+        category: "Clothing",
+        type: "refund",
+        direction: "credit",
+        amountCents: 9000,
+        personalCents: 9000,
+      }),
+    ];
+    const a = analyze(rows, [], "2026-12", "2026-12-28");
+    expect(a.personalCents).toBe(15000);
+    expect(a.netRefundCents).toBe(0);
+    // A refund-only previous period compares as $0, not as negative spending.
+    expect(a.previousCents).toBe(0);
+    expect(a.categories[0]).toMatchObject({
+      category: "Clothing",
+      amountCents: 15000,
+      previousCents: 0,
+      netRefundCents: 0,
+    });
+    // The day the refund posts shows no spending, with the refund beside it.
+    expect(a.daily[12]).toMatchObject({ amountCents: 0, netRefundCents: 5000 });
+    expect(a.cumulative[11].current).toBe(20000);
+    expect(a.cumulative[12].current).toBe(15000);
+    expect(a.monthlyTrend.at(-2)).toMatchObject({
+      amountCents: 0,
+      netRefundCents: 9000,
+    });
+  });
+  it("floors spending answers to questions, but not income", () => {
+    const rows = [
+      tx({
+        id: "p",
+        category: "Clothing",
+        amountCents: 2000,
+        personalCents: 2000,
+      }),
+      tx({
+        id: "r",
+        category: "Clothing",
+        type: "refund",
+        direction: "credit",
+        amountCents: 5000,
+        personalCents: 5000,
+      }),
+      tx({ id: "c", category: "Coffee", amountCents: 600, personalCents: 600 }),
+    ];
+    expect(spending(rows)).toMatchObject({
+      spentCents: 600,
+      netRefundCents: 3000,
+    });
+    expect(spending(rows, false, false).byCategory.get("Clothing")).toBe(0);
+    expect(spending([])).toMatchObject({ spentCents: 0, netRefundCents: 0 });
+  });
   it("treats leap years and short previous months fairly", () => {
     const a = analyze(
       [tx({ date: "2024-02-29" })],
@@ -354,6 +525,48 @@ describe("analytics grounded in observed transactions", () => {
     );
     expect(a.previousCents).toBe(10000);
     expect(a.elapsed).toBe(31);
+  });
+});
+describe("today is the user's local date", () => {
+  // 7pm on Dec 28 in Chicago (UTC−6) is already Dec 29 in UTC.
+  const evening = new Date("2026-12-29T01:00:00Z");
+  it("reads the date in a time zone, not in UTC", () => {
+    expect(localToday(evening, "America/Chicago")).toBe("2026-12-28");
+    expect(localToday(evening, "UTC")).toBe("2026-12-29");
+    expect(localToday(evening, "Asia/Kolkata")).toBe("2026-12-29");
+    expect(localToday(evening, "Pacific/Kiritimati")).toBe("2026-12-29");
+    expect(localToday(evening, "Pacific/Pago_Pago")).toBe("2026-12-28");
+    // A month-end evening purchase stays in the month it was made.
+    expect(
+      localToday(new Date("2027-01-01T03:00:00Z"), "America/Chicago"),
+    ).toBe("2026-12-31");
+    expect(
+      localToday(new Date("2024-03-01T04:30:00Z"), "America/New_York"),
+    ).toBe("2024-02-29");
+  });
+  it("falls back to UTC for a missing or invalid zone from a client", () => {
+    expect(todayFor("America/Chicago", evening)).toBe("2026-12-28");
+    expect(todayFor(undefined, evening)).toBe("2026-12-29");
+    expect(todayFor(null, evening)).toBe("2026-12-29");
+    expect(todayFor("", evening)).toBe("2026-12-29");
+    expect(todayFor("Mars/Olympus_Mons", evening)).toBe("2026-12-29");
+    expect(todayFor("America/Chicago'; DROP TABLE", evening)).toBe(
+      "2026-12-29",
+    );
+    expect(todayFor("A".repeat(65), evening)).toBe("2026-12-29");
+  });
+  it("counts days left from the local date", () => {
+    const local = analyze(
+      [],
+      [],
+      "2026-12",
+      todayFor("America/Chicago", evening),
+    );
+    expect(local).toMatchObject({
+      through: "2026-12-28",
+      elapsed: 28,
+      daysRemaining: 3,
+    });
   });
 });
 describe("deterministic imports", () => {
