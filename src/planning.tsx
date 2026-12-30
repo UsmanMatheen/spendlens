@@ -590,7 +590,11 @@ export function Insights() {
           <p className="help-text">
             {result.query.from} through {result.query.to}
             {result.query.category ? " · " + result.query.category : ""}
-            {result.query.merchant ? " · " + result.query.merchant : ""}
+            {result.query.merchant &&
+            result.query.merchant.toLowerCase() !==
+              result.query.category?.toLowerCase()
+              ? " · " + result.query.merchant
+              : ""}
             {result.previousCents !== null
               ? " · Previous equivalent period: " + money(result.previousCents)
               : ""}
