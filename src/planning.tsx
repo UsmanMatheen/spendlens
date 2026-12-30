@@ -1114,7 +1114,10 @@ export function Reports() {
     return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
   if (!a.data) return null;
-  const d = a.data;
+  const d = a.data,
+    monthName = new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", {
+      month: "long",
+    });
   return (
     <>
       <PageTitle
@@ -1283,9 +1286,10 @@ export function Reports() {
         <div className="finalize-card">
           <div>
             <Badge tone={d.reviewCount ? "amber" : "green"}>
+              {/* This month only: the Review inbox and nav count every month. */}
               {d.reviewCount
-                ? `${d.reviewCount} need review`
-                : "Review inbox clear"}
+                ? `${d.reviewCount} in ${monthName} need${d.reviewCount === 1 ? "s" : ""} review`
+                : `Nothing in ${monthName} needs review`}
             </Badge>
             <p>
               Confirm that every account and statement is represented before

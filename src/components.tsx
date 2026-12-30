@@ -377,7 +377,8 @@ export const sourceLabels: Record<string, string> = {
   keyword: "SpendLens keywords",
   embedding: "AI (similar merchants)",
   ai: "AI suggestion",
-  review: "Needs your review",
+  // Rows no classifier was sure of. Not "needs review": that names the Review inbox count.
+  review: "Left for you to categorize",
   type: "Transaction type",
 };
 /** Where spending stands against a limit: within it, exactly at it ($0 left), or over it. */
