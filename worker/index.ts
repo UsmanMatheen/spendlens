@@ -44,6 +44,7 @@ import {
   iso,
   monthDays,
   todayFor,
+  merchantGroups,
 } from "../shared/analytics";
 import { learnRule, reconcileCreate, reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
@@ -962,14 +963,47 @@ app.delete("/api/budgets/:id", async (c) => {
     ]);
   return c.json({ deleted: true });
 });
-app.get("/api/rules", async (c) =>
-  c.json(
-    await database(c.env.DB)
-      .select()
-      .from(s.rules)
-      .where(eq(s.rules.userId, c.get("userId"))),
-  ),
-);
+// A rule that follows a Plaid merchant identity also carries `merchantName`: the name that
+// identity's rows use most, as merchantGroups names it, so the rule reads as "Uber" rather than
+// the variant it was learned on. Null for a name rule, or when no row has the identity any more.
+app.get("/api/rules", async (c) => {
+  const db = database(c.env.DB),
+    uid = c.get("userId"),
+    rules = await db.select().from(s.rules).where(eq(s.rules.userId, uid)),
+    ids = [
+      ...new Set(
+        rules.flatMap((r) => (r.merchantEntityId ? [r.merchantEntityId] : [])),
+      ),
+    ];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const rows = await db
+      .select({
+        merchant: s.transactions.merchant,
+        merchantEntityId: s.transactions.merchantEntityId,
+      })
+      .from(s.transactions)
+      .where(
+        and(
+          eq(s.transactions.userId, uid),
+          eq(s.transactions.removed, false),
+          inArray(s.transactions.merchantEntityId, ids),
+        ),
+      );
+    const groups = merchantGroups(rows);
+    for (const id of ids)
+      if (rows.some((r) => r.merchantEntityId === id))
+        names.set(id, groups.name("id:" + id));
+  }
+  return c.json(
+    rules.map((r) => ({
+      ...r,
+      merchantName: r.merchantEntityId
+        ? (names.get(r.merchantEntityId) ?? null)
+        : null,
+    })),
+  );
+});
 // How many past rows a "remember this" rule would refile, so the client can offer it before saving.
 // `excludeId` leaves out the row being edited, which the edit itself files as your choice.
 app.get("/api/rules/preview", async (c) => {

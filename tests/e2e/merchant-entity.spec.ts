@@ -109,12 +109,13 @@ test("two bank names for one merchant group, filter, and share one rule", async 
   await dialog.getByRole("button", { name: /Save/ }).click();
   await expect(dialog).toBeHidden();
 
-  // Settings: one rule, noting that it matches all names.
+  // Settings: one rule, under the merchant's main name, noting that it matches all names.
   await page.goto("/settings");
-  const notes = page.getByText("Matches all names for this merchant");
+  const notes = page.getByText(/^All names for this merchant, and imports matching/);
   await expect(notes).toHaveCount(1);
-  const ruleSelects = page.getByLabel(/^Category for (Uber Trip|Ubr Pending Ride)$/);
+  const ruleSelects = page.getByLabel(/^Category for /);
   await expect(ruleSelects).toHaveCount(1);
   await expect(ruleSelects).toHaveValue("Travel");
+  await expect(page.getByLabel("Category for Uber Trip")).toBeVisible();
   expect(errors).toEqual([]);
 });
