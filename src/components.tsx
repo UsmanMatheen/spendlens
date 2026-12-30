@@ -273,6 +273,23 @@ export const compactMoney = (cents: number) => {
   const shown = value < 100 ? Number(value.toFixed(1)) : Math.round(value);
   return `${sign}$${shown}${unit}`;
 };
+/**
+ * Y-axis ticks for a money chart, in cents: whole dollars at a round step (1, 2, 2.5 or 5 times a
+ * power of ten), from $0 to at least `floorCents`. A chart of nothing yet still reads $0 to $100
+ * instead of $0.00 to $0.04.
+ */
+export function moneyTicks(maxCents: number, floorCents = 10000): number[] {
+  const top = Math.max(maxCents, floorCents) / 100,
+    raw = top / 4,
+    magnitude = 10 ** Math.floor(Math.log10(raw)),
+    step = [1, 2, 2.5, 5, 10]
+      .map((m) => m * magnitude)
+      .find((s) => s >= raw && Number.isInteger(s))!;
+  return Array.from(
+    { length: Math.ceil(top / step) + 1 },
+    (_, i) => i * step * 100,
+  );
+}
 export type BudgetStatus = {
   key: "within" | "at" | "over";
   label: string;

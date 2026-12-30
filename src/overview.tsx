@@ -38,6 +38,7 @@ import {
   axisMoney,
   chartColors,
   chartTick,
+  moneyTicks,
 } from "./components";
 import { money } from "../shared/money";
 import type { Analytics } from "../shared/analytics";
@@ -78,7 +79,13 @@ export default function Overview() {
       ...d,
       currentShown: d.current === null ? null : Math.max(0, d.current),
       previousShown: d.previous === null ? null : Math.max(0, d.previous),
-    }));
+    })),
+    yTicks = moneyTicks(
+      Math.max(
+        0,
+        ...trend.flatMap((d) => [d.currentShown ?? 0, d.previousShown ?? 0]),
+      ),
+    );
   return (
     <>
       <PageTitle
@@ -216,7 +223,10 @@ export default function Overview() {
                       axisLine={false}
                       tick={chartTick}
                       tickFormatter={(v) => axisMoney(Number(v))}
-                      domain={[0, "auto"]}
+                      // Whole-dollar ticks from $0 to at least $100, even before any spending.
+                      ticks={yTicks}
+                      domain={[0, yTicks[yTicks.length - 1]]}
+                      interval={0}
                     />
                     <Tooltip
                       formatter={(value, _name, item) => {
