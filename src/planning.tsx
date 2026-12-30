@@ -928,6 +928,9 @@ export function Insights() {
       </div>
       <Card title="The rhythm of your week">
         <WeekdayBars heatmap={d.heatmap} />
+        {/* The bars count each day's purchases; refunds are left out, so they can add up to
+            more than the month's spending. */}
+        <p className="help-text">Purchases before refunds.</p>
       </Card>
     </>
   );
