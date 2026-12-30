@@ -215,6 +215,7 @@ export function Metric({
   change,
   featured = false,
   icon: Icon = Wallet,
+  note,
 }: {
   label: string;
   value: string;
@@ -222,6 +223,8 @@ export function Metric({
   change?: number | null;
   featured?: boolean;
   icon?: LucideIcon;
+  /** A quiet extra line under the detail, such as a net refund. */
+  note?: ReactNode;
 }) {
   return (
     <div className={"metric " + (featured ? "featured" : "")}>
@@ -243,6 +246,60 @@ export function Metric({
         ) : null}
         {detail}
       </div>
+      {note}
+    </div>
+  );
+}
+/**
+ * Refunds beyond what was spent (spending floors at $0, so the excess is reported beside it),
+ * in the money-in style. Nothing when there is none.
+ */
+export function NetRefund({
+  cents,
+  children = "Net refund",
+}: {
+  cents: number;
+  children?: ReactNode;
+}) {
+  if (cents <= 0) return null;
+  return (
+    <span className="net-refund">
+      {children} {money(cents)}
+    </span>
+  );
+}
+/**
+ * Tooltip for money bars: each series in dollars, and the period's net refund when refunds
+ * exceeded spending, so a $0 bar explains itself.
+ */
+export function MoneyBarTooltip({
+  active,
+  payload,
+  label,
+  formatLabel = String,
+}: {
+  active?: boolean;
+  payload?: readonly {
+    name?: string | number;
+    value?: unknown;
+    color?: string;
+    payload?: { netRefundCents?: number };
+  }[];
+  label?: string | number;
+  formatLabel?: (label: string) => string;
+}) {
+  if (!active || !payload?.length) return null;
+  const netRefund = payload[0].payload?.netRefundCents ?? 0;
+  return (
+    <div className="chart-tooltip">
+      <strong>{formatLabel(String(label))}</strong>
+      {payload.map((p) => (
+        <span key={String(p.name)}>
+          <i style={{ background: p.color }} />
+          {p.name}: {money(Number(p.value))}
+        </span>
+      ))}
+      <NetRefund cents={netRefund} />
     </div>
   );
 }

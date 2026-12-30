@@ -39,6 +39,7 @@ import {
   chartColors,
   chartTick,
   moneyTicks,
+  NetRefund,
 } from "./components";
 import { money } from "../shared/money";
 import type { Analytics } from "../shared/analytics";
@@ -72,6 +73,10 @@ export default function Overview() {
   if (!query.data) return null;
   const a = query.data,
     positive = a.categories.filter((c) => c.amountCents > 0),
+    // Categories whose refunds exceeded their purchases: $0 spent, money back.
+    refunded = a.categories.filter(
+      (c) => c.amountCents === 0 && c.netRefundCents > 0,
+    ),
     pieTotal = positive.reduce((s, c) => s + c.amountCents, 0),
     // Refunds early in a month can push the running total below zero. The chart is a picture of
     // spend, so its lines stop at $0; the tooltip still shows the real running total.
@@ -115,6 +120,7 @@ export default function Overview() {
               ? "Not enough history to compare"
               : "vs. last month, same period"
           }
+          note={<NetRefund cents={a.netRefundCents} />}
         />
         <Metric
           label="Budget remaining"
@@ -356,6 +362,31 @@ export default function Overview() {
                         : 0}
                       %
                     </small>
+                  </button>
+                ))}
+                {refunded.map((c) => (
+                  <button
+                    key={c.category}
+                    aria-label={`${c.category}: refunds exceeded spending, ${money(c.netRefundCents)} back`}
+                    onClick={() =>
+                      navigate(
+                        "/transactions?category=" +
+                          encodeURIComponent(c.category),
+                      )
+                    }
+                  >
+                    <span>
+                      <i style={{ background: "var(--line)" }} />
+                      {c.category}
+                    </span>
+                    <span className="net-refund legend-refund">
+                      {/* Beside the donut on a phone there is room for the amount only;
+                          the reason stays in the accessible name. */}
+                      <span className="legend-refund-why">
+                        Refunds exceeded spending ·{" "}
+                      </span>
+                      {money(c.netRefundCents)} back
+                    </span>
                   </button>
                 ))}
               </div>

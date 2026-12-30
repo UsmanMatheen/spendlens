@@ -43,6 +43,8 @@ import {
   budgetStatus,
   axisMoney,
   compactMoney,
+  MoneyBarTooltip,
+  NetRefund,
   chartColors,
   chartTick,
 } from "./components";
@@ -508,6 +510,7 @@ export function Insights() {
     [result, setResult] = useState<{
       query: FinancialQuery;
       totalCents: number;
+      netRefundCents?: number;
       previousCents: number | null;
       count: number;
       transactions: Transaction[];
@@ -549,7 +552,12 @@ export function Insights() {
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="How much did I spend on groceries?"
             />
-            <button className="button" disabled={ask.isPending}>
+            <button
+              className="button"
+              disabled={ask.isPending}
+              // The word is hidden on phones, so the button keeps its name there.
+              aria-label={ask.isPending ? "Looking…" : "Ask"}
+            >
               <Send size={17} />
               <span>{ask.isPending ? "Looking…" : "Ask"}</span>
             </button>
@@ -579,6 +587,7 @@ export function Insights() {
               ? " · Previous equivalent period: " + money(result.previousCents)
               : ""}
           </p>
+          <NetRefund cents={result.netRefundCents ?? 0} />
           <TransactionList rows={result.transactions.slice(0, 5)} compact />
         </Card>
       )}
@@ -705,10 +714,17 @@ export function Insights() {
                   : day.amountCents
                     ? money(day.amountCents)
                     : "no spend"
-              }`}
+              }${day.netRefundCents > 0 ? `, net refund ${money(day.netRefundCents)}` : ""}`}
               title={
-                day.elapsed && day.amountCents
-                  ? money(day.amountCents)
+                day.elapsed && (day.amountCents || day.netRefundCents > 0)
+                  ? [
+                      day.amountCents ? money(day.amountCents) : "",
+                      day.netRefundCents > 0
+                        ? `Net refund ${money(day.netRefundCents)}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
                   : undefined
               }
             >
@@ -731,7 +747,19 @@ export function Insights() {
                   ""
                 )}
               </strong>
-              {day.elapsed && !day.amountCents && <small>No spend</small>}
+              {day.elapsed && day.netRefundCents > 0 ? (
+                // Refunds beyond the day's spending: money back, never negative spending.
+                <small className="net-refund">
+                  <span className="amount-full">
+                    +{money(day.netRefundCents)} back
+                  </span>
+                  <span className="amount-compact">
+                    +{compactMoney(day.netRefundCents)}
+                  </span>
+                </small>
+              ) : (
+                day.elapsed && !day.amountCents && <small>No spend</small>
+              )}
             </button>
           ))}
         </div>
@@ -990,6 +1018,7 @@ export function Reports() {
               <div key={c.category}>
                 <span>{c.category}</span>
                 <strong>{money(c.amountCents)}</strong>
+                <NetRefund cents={c.netRefundCents} />
                 <small>
                   {c.changeBps === null
                     ? "Not enough history to compare"
@@ -1017,7 +1046,15 @@ export function Reports() {
                   axisLine={false}
                   tickLine={false}
                 />
-                <Tooltip formatter={(v) => money(Number(v))} />
+                <Tooltip
+                  cursor={{ fill: "var(--surface-soft)" }}
+                  content={(props) => (
+                    <MoneyBarTooltip
+                      {...props}
+                      formatLabel={(w) => "Week of " + w.slice(5)}
+                    />
+                  )}
+                />
                 <Bar
                   dataKey="amountCents"
                   name="Personal spend"
@@ -1064,7 +1101,10 @@ export function Reports() {
                 tickFormatter={(v) => v.slice(5)}
               />
               <YAxis tickFormatter={(v) => axisMoney(v)} tick={chartTick} />
-              <Tooltip formatter={(v) => money(Number(v))} />
+              <Tooltip
+                cursor={{ fill: "var(--surface-soft)" }}
+                content={(props) => <MoneyBarTooltip {...props} />}
+              />
               <Bar
                 dataKey="amountCents"
                 name="Personal spending"
