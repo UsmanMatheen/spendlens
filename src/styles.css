@@ -2244,15 +2244,19 @@ main {
   /* A sign never wraps away from its number. */
   white-space: nowrap;
 }
-/* Calendar cells show the full amount, or a compact one ($300, $1.2k) where they are narrow. */
-.spending-calendar .amount-compact {
+/* Calendar cells and weekday bars show the full amount, or a compact one ($300, $1.2k) where
+   they are narrow. */
+.spending-calendar .amount-compact,
+.weekday-bars .amount-compact {
   display: none;
 }
 @media (max-width: 760px) {
-  .spending-calendar .amount-full {
+  .spending-calendar .amount-full,
+  .weekday-bars .amount-full {
     display: none;
   }
-  .spending-calendar .amount-compact {
+  .spending-calendar .amount-compact,
+  .weekday-bars .amount-compact {
     display: inline;
   }
 }

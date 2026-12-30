@@ -871,23 +871,57 @@ export function Insights() {
         </Card>
       </div>
       <Card title="The rhythm of your week">
-        <div className="weekday-bars">
-          {d.heatmap.map((h) => (
-            <div key={h.weekday}>
-              <span>
-                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][h.weekday]}
-              </span>
-              <Progress
-                value={h.amountCents}
-                max={Math.max(...d.heatmap.map((x) => x.amountCents), 1)}
-                limit={false}
-              />
-              <strong>{money(h.amountCents)}</strong>
-            </div>
-          ))}
-        </div>
+        <WeekdayBars heatmap={d.heatmap} />
       </Card>
     </>
+  );
+}
+const weekdayNames = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+/**
+ * Spending by weekday as bars scaled to the busiest day. Each bar is named by its day, amount
+ * and share of the week's spending; narrow screens show the compact amount ($427).
+ */
+function WeekdayBars({
+  heatmap,
+}: {
+  heatmap: { weekday: number; amountCents: number }[];
+}) {
+  const busiest = Math.max(...heatmap.map((h) => h.amountCents), 1),
+    total = sum(heatmap.map((h) => Math.max(h.amountCents, 0)));
+  return (
+    <div className="weekday-bars">
+      {heatmap.map((h) => {
+        const name = weekdayNames[h.weekday],
+          share = total
+            ? Math.round((Math.max(h.amountCents, 0) / total) * 100)
+            : 0;
+        return (
+          <div key={h.weekday} title={`${name}: ${money(h.amountCents)}`}>
+            <span>{name.slice(0, 3)}</span>
+            <Progress
+              value={h.amountCents}
+              max={busiest}
+              limit={false}
+              label={`${name}: ${money(h.amountCents)}, ${share}% of spending`}
+            />
+            <strong>
+              <span className="amount-full">{money(h.amountCents)}</span>
+              <span className="amount-compact" aria-hidden="true">
+                {h.amountCents ? compactMoney(h.amountCents) : "$0"}
+              </span>
+            </strong>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 export function Recurring() {
