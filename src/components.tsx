@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useRef,
   type ReactNode,
   Component,
   type ErrorInfo,
@@ -103,6 +104,9 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
+  // Our dialogs open from plain buttons, not Dialog.Trigger, so Radix has nothing to return focus
+  // to on close. Remember what was focused when the dialog opened and go back to it.
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root
       open={open}
@@ -112,7 +116,24 @@ export function Modal({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
-        <Dialog.Content className={"modal " + (wide ? "wide" : "")}>
+        <Dialog.Content
+          className={"modal " + (wide ? "wide" : "")}
+          onOpenAutoFocus={() => {
+            const active = document.activeElement;
+            opener.current =
+              active instanceof HTMLElement && active !== document.body
+                ? active
+                : null;
+          }}
+          onCloseAutoFocus={(e) => {
+            const target = opener.current;
+            opener.current = null;
+            if (target?.isConnected) {
+              e.preventDefault();
+              target.focus();
+            }
+          }}
+        >
           <div className="modal-header">
             <div>
               <Dialog.Title>{title}</Dialog.Title>
@@ -237,11 +258,11 @@ export function Metric({
         {change !== undefined && change !== null ? (
           <span className={"change " + (change <= 0 ? "good" : "bad")}>
             {change <= 0 ? (
-              <ArrowDownRight size={14} />
+              <ArrowDownRight size={14} aria-hidden="true" />
             ) : (
-              <ArrowUpRight size={14} />
+              <ArrowUpRight size={14} aria-hidden="true" />
             )}{" "}
-            {Math.abs(change / 100).toFixed(1)}%
+            {signedPercent(change)}
           </span>
         ) : null}
         {detail}
@@ -259,11 +280,20 @@ export function comparedWithLastMonth(
   changeBps: number | null,
   previousCents: number,
 ) {
-  if (changeBps !== null) return `${(changeBps / 100).toFixed(1)}% vs previous`;
+  if (changeBps !== null) return `${signedPercent(changeBps)} vs previous`;
   return previousCents > 0
-    ? `${money(previousCents)} same days last month`
+    ? `vs ${money(previousCents)} same days last month`
     : "Not enough history to compare";
 }
+/**
+ * A change in basis points as a signed percent with one decimal and a true minus sign
+ * (U+2212): "+4.2%", "−21.5%", "0.0%". The same rule `money` follows for negatives.
+ */
+export const signedPercent = (bps: number) => {
+  const shown = (Math.abs(bps) / 100).toFixed(1);
+  if (shown === "0.0") return "0.0%";
+  return (bps < 0 ? "\u2212" : "+") + shown + "%";
+};
 /** A count with its noun in the right number: "1 purchase", "3 purchases". */
 export const countOf = (n: number, one: string, many = one + "s") =>
   `${n} ${n === 1 ? one : many}`;
@@ -377,7 +407,8 @@ export const sourceLabels: Record<string, string> = {
   keyword: "SpendLens keywords",
   embedding: "AI (similar merchants)",
   ai: "AI suggestion",
-  review: "Needs your review",
+  // Rows no classifier was sure of. Not "needs review": that names the Review inbox count.
+  review: "Left for you to categorize",
   type: "Transaction type",
 };
 /** Where spending stands against a limit: within it, exactly at it ($0 left), or over it. */
@@ -495,10 +526,13 @@ export function ErrorState({
   error,
   retry,
   title = "We couldn’t load this view",
+  children,
 }: {
   error: Error;
   retry?: () => void;
   title?: string;
+  /** More about the failure under the message, such as a list of problems found. */
+  children?: ReactNode;
 }) {
   return (
     <div className="error-state" role="alert">
@@ -507,6 +541,7 @@ export function ErrorState({
       </div>
       <h3>{title}</h3>
       <p>{error.message || "Something went wrong. Please try again."}</p>
+      {children}
       {retry && (
         <button className="button secondary" onClick={retry}>
           <RotateCw size={16} />

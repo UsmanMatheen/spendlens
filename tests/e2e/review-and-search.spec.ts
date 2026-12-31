@@ -50,7 +50,7 @@ test("an uncertain import lands in the review inbox and leaves it once confirmed
 
   // The dashboard no longer reports anything waiting for review.
   await mainNav(page, "Overview");
-  await expect(page.getByText(/transactions? need review/)).toHaveCount(0);
+  await expect(page.getByText(/in your Review inbox/)).toHaveCount(0);
 });
 
 test("confirming a review row without changing anything clears it", async ({

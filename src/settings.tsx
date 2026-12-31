@@ -19,7 +19,10 @@ import {
   sourceLabels,
 } from "./components";
 import { useAction, useData, send } from "./api";
+import { RestoreBackup } from "./restore";
 import type { Rule } from "../shared/types";
+/** A rule as /rules lists it: an identity rule also names the merchant it follows. */
+type ListedRule = Rule & { merchantName?: string | null };
 interface Diagnostics {
   environment: string;
   aiEnabled: boolean;
@@ -55,15 +58,26 @@ const environmentLabel = (env: string) =>
       : humanize(env || "Not set up");
 export default function SettingsPage() {
   const { bootstrap } = useApp(),
-    rules = useData<Rule[]>("/rules"),
+    rules = useData<ListedRule[]>("/rules"),
     diagnostics = useData<Diagnostics>("/diagnostics"),
     [deleting, setDeleting] = useState<string | null>(null),
     connected = bootstrap.items.filter(
       (i) => i.status !== "disconnected",
     ).length,
-    reconnect = bootstrap.items.filter((i) =>
-      ["reconnect", "error"].includes(i.status),
-    ).length;
+    // Banks to reconnect, matching the Accounts badges: connections in error, plus bank accounts
+    // with no connection behind them (e.g. restored from a backup), counted once per bank.
+    reconnect =
+      bootstrap.items.filter((i) => ["reconnect", "error"].includes(i.status))
+        .length +
+      new Set(
+        bootstrap.accounts
+          .filter(
+            (a) =>
+              a.source === "plaid" &&
+              !bootstrap.items.some((i) => i.id === a.plaidItemId),
+          )
+          .map((a) => a.institution),
+      ).size;
   const preference = useAction((data: unknown) =>
     send("/preferences", data, "PATCH"),
   );
@@ -134,7 +148,8 @@ export default function SettingsPage() {
             <h3>A copy, whenever you need it.</h3>
             <p>
               Download your transactions as a spreadsheet, or a full backup with
-              sources, splits, budgets, rules, and people.
+              sources, splits, budgets, rules, and people. A full backup can be
+              restored here later.
             </p>
             <div className="button-group">
               <a href="/api/export?format=json" className="button">
@@ -145,6 +160,7 @@ export default function SettingsPage() {
                 <Download size={16} />
                 Transactions (CSV)
               </a>
+              <RestoreBackup />
             </div>
           </div>
         </Card>
@@ -161,14 +177,17 @@ export default function SettingsPage() {
                 {list.map((r) => (
                   <div key={r.id}>
                     <div>
-                      <strong>{r.merchant}</strong>
-                      <small>Matches “{r.pattern}”</small>
-                      {r.merchantEntityId && (
-                        <small>Matches all names for this merchant</small>
-                      )}
+                      <strong>{r.merchantName || r.merchant}</strong>
+                      <small>
+                        {r.merchantEntityId
+                          ? `All names for this merchant, and imports matching “${r.pattern}”`
+                          : `Matches “${r.pattern}”`}
+                      </small>
                     </div>
                     <select
-                      aria-label={"Category for " + r.merchant}
+                      aria-label={
+                        "Category for " + (r.merchantName || r.merchant)
+                      }
                       value={r.category}
                       onChange={(e) =>
                         update.mutate({ id: r.id, category: e.target.value })
@@ -188,7 +207,9 @@ export default function SettingsPage() {
                     </label>
                     <button
                       className="icon-button"
-                      aria-label={"Delete rule for " + r.merchant}
+                      aria-label={
+                        "Delete rule for " + (r.merchantName || r.merchant)
+                      }
                       onClick={() => setDeleting(r.id)}
                     >
                       <Trash2 size={16} />

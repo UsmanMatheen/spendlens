@@ -36,7 +36,7 @@ test("overview review count matches the review inbox", async ({ page }) => {
   await mainNav(page, "Review inbox");
   await expect(page.getByText(/^2 transactions/)).toBeVisible();
   await mainNav(page, "Overview");
-  await expect(page.getByText(/\b2 transactions need/)).toBeVisible();
+  await expect(page.getByText(/\b2 in your Review inbox/)).toBeVisible();
 });
 
 // Polish: the last x-axis label of "The month so far" chart is clipped

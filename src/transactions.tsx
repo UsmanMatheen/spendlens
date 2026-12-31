@@ -1111,7 +1111,10 @@ function TransactionForm({
               <label className="sub-option">
                 <input type="checkbox" {...register("applyToPast")} />
                 Also update {pastCount} past transaction
-                {pastCount === 1 ? "" : "s"} from {ruleMerchant}
+                {pastCount === 1 ? "" : "s"} from{" "}
+                {rulePreview.data?.merchantEntityId
+                  ? "this merchant (all its names)"
+                  : ruleMerchant}
               </label>
             )}
             <label>

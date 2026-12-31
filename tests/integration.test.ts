@@ -794,6 +794,7 @@ describe("real SQLite ledger integration", () => {
       merchantEntityId: string | null;
       pattern: string;
       category: string;
+      merchantName: string | null;
     }[];
     expect(rules).toHaveLength(1);
     expect(rules[0]).toMatchObject({
@@ -801,6 +802,8 @@ describe("real SQLite ledger integration", () => {
       pattern: "amz mktplace pmts",
       category: "Clothing",
     });
+    // It is listed under the name the identity's rows use most (merchantGroups), not the variant.
+    expect(rules[0].merchantName).toBe("Amz Mktplace Pmts");
     // The transaction list finds the merchant under all its names: the identity's rows and the
     // identity-less rows named like one of them (the CSV row shares the variant's name).
     const listed = (await (
@@ -1175,6 +1178,36 @@ describe("authorization and untrusted input", () => {
       accounts: { id: string }[];
     };
     expect(backup.accounts.map((a) => a.id)).toEqual(["a"]);
+  });
+  it("exports import metadata a restore can re-attach, without staged rows", async () => {
+    await database(env.DB)
+      .insert(s.imports)
+      .values({
+        id: "imp",
+        userId: "u",
+        accountId: "a",
+        filename: "march.csv",
+        hash: "h1",
+        sourceType: "csv",
+        status: "committed",
+        rows: [{ secret: "row" }],
+        createdAt: "2026-03-01T00:00:00.000Z",
+      });
+    const backup = (await (await req("/export")).json()) as {
+      imports: Record<string, unknown>[];
+    };
+    expect(backup.imports).toEqual([
+      {
+        id: "imp",
+        accountId: "a",
+        filename: "march.csv",
+        hash: "h1",
+        sourceType: "csv",
+        status: "committed",
+        report: null,
+        createdAt: "2026-03-01T00:00:00.000Z",
+      },
+    ]);
   });
   it("preserves source identity uniqueness at the database boundary", async () => {
     const db = database(env.DB);
