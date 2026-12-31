@@ -122,8 +122,8 @@ test("a restore can be done with the keyboard alone and focus follows each step"
 });
 
 // Polish (a11y): closing the restore dialog (Escape, X or Done) drops focus on <body> instead of
-// returning it to the "Restore from backup" button. Remove the fixme once fixed.
-test.fixme("closing the restore dialog returns focus to the button that opened it", async ({
+// returning it to the "Restore from backup" button. Fixed.
+test("closing the restore dialog returns focus to the button that opened it", async ({
   page,
 }) => {
   await signUp(page, "QA Return", "ret");

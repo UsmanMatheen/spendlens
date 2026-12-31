@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useRef,
   type ReactNode,
   Component,
   type ErrorInfo,
@@ -103,6 +104,9 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
+  // Our dialogs open from plain buttons, not Dialog.Trigger, so Radix has nothing to return focus
+  // to on close. Remember what was focused when the dialog opened and go back to it.
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root
       open={open}
@@ -112,7 +116,24 @@ export function Modal({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
-        <Dialog.Content className={"modal " + (wide ? "wide" : "")}>
+        <Dialog.Content
+          className={"modal " + (wide ? "wide" : "")}
+          onOpenAutoFocus={() => {
+            const active = document.activeElement;
+            opener.current =
+              active instanceof HTMLElement && active !== document.body
+                ? active
+                : null;
+          }}
+          onCloseAutoFocus={(e) => {
+            const target = opener.current;
+            opener.current = null;
+            if (target?.isConnected) {
+              e.preventDefault();
+              target.focus();
+            }
+          }}
+        >
           <div className="modal-header">
             <div>
               <Dialog.Title>{title}</Dialog.Title>
