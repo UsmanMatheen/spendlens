@@ -1,11 +1,18 @@
 import { beforeEach, afterEach, describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, getTableColumns, getTableName } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { testDatabase } from "./d1";
 import { database, ingest, linkRefund } from "../worker/store";
 import * as s from "../worker/schema";
 import { app } from "../worker/index";
 import type { Env } from "../worker/env";
 import { transactionInput } from "../shared/types";
+import { fakeBackup } from "./fake-backup";
+import {
+  D1_MAX_PARAMS,
+  D1_MAX_SQL_BYTES,
+  RESTORE_MAX_TRANSACTIONS,
+} from "../worker/restore";
 let fixture: ReturnType<typeof testDatabase>;
 let env: Env;
 const users = ["u", "v", "w"];
@@ -671,5 +678,103 @@ describe("backup restore", () => {
       { ...env, INTERNAL_USER: undefined } as unknown as Env,
     );
     expect(response.status).toBe(403);
+  });
+});
+describe("backup restore at scale", () => {
+  type Captured = { query: string; args: unknown[] };
+  const capture = () => {
+    const binding = fixture.binding as unknown as {
+      batch: (statements: Captured[]) => Promise<unknown>;
+    };
+    const original = binding.batch.bind(binding),
+      batches: Captured[][] = [];
+    binding.batch = (statements) => {
+      batches.push(statements);
+      return original(statements);
+    };
+    return batches;
+  };
+  it(`restores ${RESTORE_MAX_TRANSACTIONS.toLocaleString("en-US")} transactions in one batch whose every statement fits D1's limits`, async () => {
+    const batches = capture();
+    const response = await req("/restore", "POST", {
+      mode: "replace",
+      backup: fakeBackup(RESTORE_MAX_TRANSACTIONS),
+    });
+    expect(response.status).toBe(200);
+    const restore = batches.at(-1)!;
+    expect(batches).toHaveLength(1);
+    for (const statement of restore) {
+      expect(statement.args.length).toBeLessThanOrEqual(D1_MAX_PARAMS);
+      expect(new TextEncoder().encode(statement.query).length).toBeLessThan(
+        D1_MAX_SQL_BYTES,
+      );
+    }
+    // Multi-row inserts packed up to the parameter limit (one value per column per row).
+    const statements = (table: SQLiteTable) =>
+      restore.filter((x) =>
+        x.query.startsWith(`insert into "${getTableName(table)}"`),
+      ).length;
+    const packed = (table: SQLiteTable) =>
+      Math.ceil(
+        RESTORE_MAX_TRANSACTIONS /
+          Math.floor(
+            D1_MAX_PARAMS / Object.keys(getTableColumns(table)).length,
+          ),
+      );
+    expect(statements(s.transactions)).toBe(packed(s.transactions));
+    expect(statements(s.sources)).toBe(packed(s.sources));
+    expect(packed(s.transactions)).toBeLessThanOrEqual(
+      RESTORE_MAX_TRANSACTIONS / 3,
+    );
+    const [{ n }] = (await fixture.sqlite
+      .prepare("SELECT count(*) AS n FROM transactions WHERE user_id = 'u'")
+      .all()) as { n: number }[];
+    expect(n).toBe(RESTORE_MAX_TRANSACTIONS);
+  });
+  it("refuses a larger backup with a clear message before writing anything", async () => {
+    await seedLedger();
+    const before = await ledgerState();
+    const backup = fakeBackup(RESTORE_MAX_TRANSACTIONS + 1);
+    for (const [path, body] of [
+      ["/restore/preview", { backup }],
+      ["/restore", { mode: "replace", backup }],
+    ] as const) {
+      const response = await req(path, "POST", body);
+      expect(response.status).toBe(413);
+      expect(((await response.json()) as { error: string }).error).toMatch(
+        /more than 12,000 transactions/,
+      );
+    }
+    expect(await ledgerState()).toEqual(before);
+  });
+  it("counts sources, shares and other records toward the limit", async () => {
+    // Fewer transactions, but three provenance records each: more data than the limit allows.
+    const response = await req("/restore/preview", "POST", {
+      backup: fakeBackup(Math.ceil(RESTORE_MAX_TRANSACTIONS * 0.8), 3),
+    });
+    expect(response.status).toBe(413);
+  });
+  it("refuses a record larger than a D1 row can hold", async () => {
+    const backup: Record<string, unknown> = fakeBackup(1);
+    backup.snapshots = [
+      {
+        id: "snap",
+        month: "2026-01",
+        facts: { blob: "x".repeat(1_100_000) },
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const response = await req("/restore", "POST", {
+      mode: "merge",
+      backup,
+    });
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as {
+      details: { path: string; message: string }[];
+    };
+    expect(body.details).toContainEqual({
+      path: "snapshots.0.facts",
+      message: "Larger than 1 MB",
+    });
   });
 });

@@ -2,10 +2,11 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { and, eq, isNull } from "drizzle-orm";
+import { getTableColumns } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Env } from "./env";
 import * as s from "./schema";
-import { database, batch, newId, now, auditOp, invalidateOp } from "./store";
+import { database, newId, now, auditOp, invalidateOp } from "./store";
 import type { DB } from "./store";
 import {
   BACKUP_MAX_BYTES,
@@ -28,19 +29,82 @@ type Limit = (
   max: number,
   windowSeconds: number,
 ) => Promise<void>;
-type Operation = Parameters<DB["batch"]>[0][number];
+/** A bound D1 statement; `null` when only counting (the preview). */
+type Statement = D1PreparedStatement;
 export type RestoreMode = "replace" | "merge";
 export type Counts = Record<BackupEntity, number>;
 const zero = (): Counts =>
   Object.fromEntries(backupEntities.map((e) => [e, 0])) as Counts;
-/** D1 allows 100 bound parameters per statement; multi-row inserts stay below it. */
-function inserts(db: DB, table: SQLiteTable, rows: Record<string, unknown>[]) {
-  if (!rows.length) return [];
-  const per = Math.max(1, Math.floor(100 / Object.keys(rows[0]).length));
-  const ops: Operation[] = [];
+/** D1's limits on each statement (https://developers.cloudflare.com/d1/platform/limits/). */
+export const D1_MAX_PARAMS = 100;
+export const D1_MAX_SQL_BYTES = 100_000;
+/**
+ * Multi-row INSERTs packed up to D1's 100 bound parameters (each column binds at most one), turned
+ * straight into bound D1 statements so the Drizzle builders (several objects per value) do not stay
+ * alive for the whole batch: at 30k rows they would not fit in a Worker's 128 MB.
+ */
+function inserts(
+  out: Statement[] | null,
+  db: DB,
+  table: SQLiteTable,
+  rows: Record<string, unknown>[],
+) {
+  if (!out || !rows.length) return;
+  const per = Math.max(
+    1,
+    Math.floor(D1_MAX_PARAMS / Object.keys(getTableColumns(table)).length),
+  );
   for (let i = 0; i < rows.length; i += per)
-    ops.push(db.insert(table).values(rows.slice(i, i + per) as never));
-  return ops;
+    out.push(
+      bound(db, db.insert(table).values(rows.slice(i, i + per) as never)),
+    );
+}
+function bound(db: DB, query: { toSQL(): { sql: string; params: unknown[] } }) {
+  const { sql, params } = query.toSQL();
+  return db.$client.prepare(sql).bind(...params);
+}
+/** Each backed-up entity's table, for counting the values a restore binds. */
+const tables: Record<BackupEntity, SQLiteTable> = {
+  accounts: s.accounts,
+  transactions: s.transactions,
+  sources: s.sources,
+  budgets: s.budgets,
+  rules: s.rules,
+  people: s.people,
+  participants: s.participants,
+  refundLinks: s.refundLinks,
+  goals: s.goals,
+  preferences: s.preferences,
+  snapshots: s.snapshots,
+  imports: s.imports,
+};
+const columns = (entity: BackupEntity) =>
+  Object.keys(getTableColumns(tables[entity])).length;
+/**
+ * The largest restore that runs as one atomic D1 batch with room to spare: 12,000 transactions with
+ * one provenance record each, plus a small allowance for accounts, rules, budgets and the like.
+ * The bound values, not the file size, decide the Worker's memory (about 125 bytes of heap per
+ * value while the batch is built), so every record counts by its table's columns.
+ */
+export const RESTORE_MAX_TRANSACTIONS = 12_000;
+export const RESTORE_MAX_VALUES =
+  RESTORE_MAX_TRANSACTIONS * (columns("transactions") + columns("sources")) +
+  20_000;
+export class RestoreTooLarge extends Error {}
+/** Refuses, before anything is read or written, a backup too large for one atomic batch. */
+export function checkRestoreSize(backup: Backup) {
+  const most = RESTORE_MAX_TRANSACTIONS.toLocaleString("en-US");
+  if (backup.transactions.length > RESTORE_MAX_TRANSACTIONS)
+    throw new RestoreTooLarge(
+      `This backup has more than ${most} transactions, more than SpendLens can restore in one step. Nothing was changed.`,
+    );
+  let values = 0;
+  for (const entity of backupEntities)
+    values += backup[entity].length * columns(entity);
+  if (values > RESTORE_MAX_VALUES)
+    throw new RestoreTooLarge(
+      `This backup has more records than SpendLens can restore in one step (up to ${most} transactions with their sources and other records). Nothing was changed.`,
+    );
 }
 async function current(db: DB, uid: string) {
   const [
@@ -118,7 +182,8 @@ export interface RestorePlan {
   deleted: Counts;
   /** Bank-connected accounts in the backup that come back as plain accounts to reconnect. */
   reconnect: { name: string; institution: string }[];
-  ops: Operation[];
+  /** Bound statements in run order; empty when planned for a preview. */
+  ops: Statement[];
 }
 /**
  * Builds every statement of a restore without running any, so preview and restore share one path
@@ -131,11 +196,14 @@ export function planRestore(
   backup: Backup,
   mode: RestoreMode,
   have: Current,
+  /** `false` counts without building statements (the preview needs only the numbers). */
+  build = true,
 ): RestorePlan {
   const inserted = zero(),
     skipped = zero(),
     deleted = zero(),
-    ops: Operation[] = [];
+    ops: Statement[] = [],
+    out = build ? ops : null;
   // In replace mode only bank-connected accounts survive (their connection needs them); every
   // other ledger row is wiped below and does not count as existing.
   const kept =
@@ -163,22 +231,26 @@ export function planRestore(
           ? have.accounts.length - kept.accounts.length
           : have[entity].length;
     // Children first, so foreign keys hold at every statement.
-    ops.push(
-      db.delete(s.participants).where(eq(s.participants.userId, uid)),
-      db.delete(s.refundLinks).where(eq(s.refundLinks.userId, uid)),
-      db.delete(s.sources).where(eq(s.sources.userId, uid)),
-      db.delete(s.transactions).where(eq(s.transactions.userId, uid)),
-      db.delete(s.imports).where(eq(s.imports.userId, uid)),
-      db.delete(s.rules).where(eq(s.rules.userId, uid)),
-      db.delete(s.budgets).where(eq(s.budgets.userId, uid)),
-      db.delete(s.people).where(eq(s.people.userId, uid)),
-      db.delete(s.goals).where(eq(s.goals.userId, uid)),
-      db.delete(s.preferences).where(eq(s.preferences.userId, uid)),
-      db.delete(s.snapshots).where(eq(s.snapshots.userId, uid)),
-      db
-        .delete(s.accounts)
-        .where(and(eq(s.accounts.userId, uid), isNull(s.accounts.plaidItemId))),
-    );
+    if (out)
+      for (const query of [
+        db.delete(s.participants).where(eq(s.participants.userId, uid)),
+        db.delete(s.refundLinks).where(eq(s.refundLinks.userId, uid)),
+        db.delete(s.sources).where(eq(s.sources.userId, uid)),
+        db.delete(s.transactions).where(eq(s.transactions.userId, uid)),
+        db.delete(s.imports).where(eq(s.imports.userId, uid)),
+        db.delete(s.rules).where(eq(s.rules.userId, uid)),
+        db.delete(s.budgets).where(eq(s.budgets.userId, uid)),
+        db.delete(s.people).where(eq(s.people.userId, uid)),
+        db.delete(s.goals).where(eq(s.goals.userId, uid)),
+        db.delete(s.preferences).where(eq(s.preferences.userId, uid)),
+        db.delete(s.snapshots).where(eq(s.snapshots.userId, uid)),
+        db
+          .delete(s.accounts)
+          .where(
+            and(eq(s.accounts.userId, uid), isNull(s.accounts.plaidItemId)),
+          ),
+      ])
+        out.push(bound(db, query));
   }
   const map = {
     accounts: new Map<string, string>(),
@@ -220,7 +292,7 @@ export function planRestore(
     });
   }
   inserted.accounts = accountRows.length;
-  ops.push(...inserts(db, s.accounts, accountRows));
+  inserts(out, db, s.accounts, accountRows);
   // 2. Import metadata (before provenance, which references it). Older files lack the account:
   //    take it from the first transaction one of the import's sources points at.
   const importByHash = new Map(kept.imports.map((m) => [m.hash, m.id]));
@@ -258,7 +330,7 @@ export function planRestore(
     });
   }
   inserted.imports = importRows.length;
-  ops.push(...inserts(db, s.imports, importRows));
+  inserts(out, db, s.imports, importRows);
   // 3. Transactions. Identity, strongest first: the row's own (source type, source id); any
   //    provenance record with that identity; for non-bank rows, the content fingerprint (each
   //    existing row can absorb only one backup row, so genuine same-day twins both survive).
@@ -304,7 +376,7 @@ export function planRestore(
       row.duplicateOf = map.transactions.get(row.duplicateOf)!;
   inserted.transactions = txRows.length;
   skipped.transactions = backup.transactions.length - txRows.length;
-  ops.push(...inserts(db, s.transactions, txRows));
+  inserts(out, db, s.transactions, txRows);
   // 4. Provenance: a record whose identity the user already has is skipped.
   const sourceIds = new Set(
     kept.sources.map((x) => identity(x.sourceType, x.sourceId)),
@@ -324,7 +396,7 @@ export function planRestore(
   }
   inserted.sources = sourceRows.length;
   skipped.sources = backup.sources.length - sourceRows.length;
-  ops.push(...inserts(db, s.sources, sourceRows));
+  inserts(out, db, s.sources, sourceRows);
   // 5. Rules: one per pattern and per merchant identity.
   const patterns = new Set(kept.rules.map((r) => r.pattern)),
     entities = new Set(
@@ -344,7 +416,7 @@ export function planRestore(
     .map((r) => ({ ...r, id: newId(), userId: uid }));
   inserted.rules = ruleRows.length;
   skipped.rules = backup.rules.length - ruleRows.length;
-  ops.push(...inserts(db, s.rules, ruleRows));
+  inserts(out, db, s.rules, ruleRows);
   // 6. Budgets: one per month and category; the user's own plan wins.
   const budgetKeys = new Set(
     kept.budgets.map((b) => b.month + "\u0000" + b.category),
@@ -354,7 +426,7 @@ export function planRestore(
     .map((b) => ({ ...b, id: newId(), userId: uid }));
   inserted.budgets = budgetRows.length;
   skipped.budgets = backup.budgets.length - budgetRows.length;
-  ops.push(...inserts(db, s.budgets, budgetRows));
+  inserts(out, db, s.budgets, budgetRows);
   // 7. People (same name, ignoring case, is the same person) and their shares.
   const personByName = new Map(
     kept.people.map((p) => [p.name.trim().toLowerCase(), p.id]),
@@ -374,7 +446,7 @@ export function planRestore(
   }
   inserted.people = personRows.length;
   skipped.people = backup.people.length - personRows.length;
-  ops.push(...inserts(db, s.people, personRows));
+  inserts(out, db, s.people, personRows);
   const shareKey = (p: {
     transactionId: string;
     personId: string;
@@ -401,7 +473,7 @@ export function planRestore(
   }
   inserted.participants = participantRows.length;
   skipped.participants = backup.participants.length - participantRows.length;
-  ops.push(...inserts(db, s.participants, participantRows));
+  inserts(out, db, s.participants, participantRows);
   // 8. Refund links: a refund links to one purchase.
   const linkedRefunds = new Set(kept.refundLinks.map((l) => l.refundId));
   const refundRows: (typeof s.refundLinks.$inferInsert)[] = [];
@@ -414,7 +486,7 @@ export function planRestore(
   }
   inserted.refundLinks = refundRows.length;
   skipped.refundLinks = backup.refundLinks.length - refundRows.length;
-  ops.push(...inserts(db, s.refundLinks, refundRows));
+  inserts(out, db, s.refundLinks, refundRows);
   // 9. Goals: same name, category and month is the same goal.
   const goalKey = (g: { name: string; category: string; month: string }) =>
     [g.name.trim().toLowerCase(), g.category, g.month].join("\u0000");
@@ -428,7 +500,7 @@ export function planRestore(
     .map((g) => ({ ...g, id: newId(), userId: uid }));
   inserted.goals = goalRows.length;
   skipped.goals = backup.goals.length - goalRows.length;
-  ops.push(...inserts(db, s.goals, goalRows));
+  inserts(out, db, s.goals, goalRows);
   // 10. Preferences (the user's current ones win in a merge), snapshots (one per month in a
   //     merge; all are marked stale below) and nothing else.
   const preferenceRows = kept.preferences.length
@@ -436,14 +508,14 @@ export function planRestore(
     : backup.preferences.slice(0, 1).map((p) => ({ ...p, userId: uid }));
   inserted.preferences = preferenceRows.length;
   skipped.preferences = backup.preferences.length - preferenceRows.length;
-  ops.push(...inserts(db, s.preferences, preferenceRows));
+  inserts(out, db, s.preferences, preferenceRows);
   const months = new Set(kept.snapshots.map((x) => x.month));
   const snapshotRows = backup.snapshots
     .filter((x) => !months.has(x.month))
     .map((x) => ({ ...x, id: newId(), userId: uid }));
   inserted.snapshots = snapshotRows.length;
   skipped.snapshots = backup.snapshots.length - snapshotRows.length;
-  ops.push(...inserts(db, s.snapshots, snapshotRows));
+  inserts(out, db, s.snapshots, snapshotRows);
   return { mode, inserted, skipped, deleted, reconnect, ops };
 }
 /** Reads the backup from a JSON body `{ mode?, backup }` or a multipart form (`file`, `mode`). */
@@ -516,15 +588,18 @@ export function registerRestore(app: App, limit: Limit) {
     let backup: Backup;
     try {
       backup = validateBackup((await readRequest(c)).backup);
+      checkRestoreSize(backup);
     } catch (error) {
+      if (error instanceof RestoreTooLarge)
+        return c.json({ error: error.message }, 413);
       return c.json(invalid(error), 400);
     }
     const db = database(c.env.DB),
       have = await current(db, uid);
     const existing = zero();
     for (const entity of backupEntities) existing[entity] = have[entity].length;
-    const merge = planRestore(db, uid, backup, "merge", have),
-      replace = planRestore(db, uid, backup, "replace", have);
+    const merge = planRestore(db, uid, backup, "merge", have, false),
+      replace = planRestore(db, uid, backup, "replace", have, false);
     return c.json({
       valid: true,
       ...summary(backup),
@@ -545,26 +620,32 @@ export function registerRestore(app: App, limit: Limit) {
         throw new BackupError('Choose "replace" or "merge".');
       mode = parsedMode.data;
       backup = validateBackup(request.backup);
+      checkRestoreSize(backup);
     } catch (error) {
+      if (error instanceof RestoreTooLarge)
+        return c.json({ error: error.message }, 413);
       return c.json(invalid(error), 400);
     }
     const db = database(c.env.DB),
       plan = planRestore(db, uid, backup, mode, await current(db, uid));
     const restoreId = newId();
     // One batch: D1 runs it as a single transaction, so any failure leaves nothing changed.
-    await batch(db, [
-      ...plan.ops,
-      auditOp(db, uid, "backup.restored", restoreId, {
-        mode,
-        exportedAt: backup.exportedAt ?? null,
-        inserted: plan.inserted,
-        skipped: plan.skipped,
-        deleted: plan.deleted,
-        reconnect: plan.reconnect.length,
-        at: now(),
-      }),
-      invalidateOp(db, uid),
-    ]);
+    plan.ops.push(
+      bound(
+        db,
+        auditOp(db, uid, "backup.restored", restoreId, {
+          mode,
+          exportedAt: backup.exportedAt ?? null,
+          inserted: plan.inserted,
+          skipped: plan.skipped,
+          deleted: plan.deleted,
+          reconnect: plan.reconnect.length,
+          at: now(),
+        }),
+      ),
+      bound(db, invalidateOp(db, uid)),
+    );
+    await db.$client.batch(plan.ops);
     return c.json({
       restored: true,
       mode,
