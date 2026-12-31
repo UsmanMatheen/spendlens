@@ -50,7 +50,7 @@ test("two bank names for one merchant group, filter, and share one rule", async 
 
   // Insights: one place for both names, totalling all three rides.
   await mainNav(page, "Insights");
-  // Place rows are buttons named "01 Whole Foods …", "02 Uber Trip …".
+  // Place rows are buttons named "01 Whole Foods â€¦", "02 Uber Trip â€¦".
   const uber = page.getByRole("button", { name: /^\d\d Uber Trip/ });
   await expect(uber).toHaveCount(1);
   await expect(uber).toContainText("$54.75");
