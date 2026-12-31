@@ -505,10 +505,13 @@ export function ErrorState({
   error,
   retry,
   title = "We couldn’t load this view",
+  children,
 }: {
   error: Error;
   retry?: () => void;
   title?: string;
+  /** More about the failure under the message, such as a list of problems found. */
+  children?: ReactNode;
 }) {
   return (
     <div className="error-state" role="alert">
@@ -517,6 +520,7 @@ export function ErrorState({
       </div>
       <h3>{title}</h3>
       <p>{error.message || "Something went wrong. Please try again."}</p>
+      {children}
       {retry && (
         <button className="button secondary" onClick={retry}>
           <RotateCw size={16} />

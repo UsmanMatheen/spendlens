@@ -14,6 +14,30 @@ export const queryClient = new QueryClient({
   },
 });
 export const authClient = createAuthClient();
+/** One problem the server found in a request, such as a field of an uploaded file. */
+export interface ErrorDetail {
+  path: string;
+  message: string;
+}
+/**
+ * A failed request. `message` folds the details in (one line for a toast); `title` is the
+ * server's own `error` text and `details` the list, for screens that show them separately.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly title: string;
+  readonly details: ErrorDetail[];
+  constructor(status: number, error?: string, details: ErrorDetail[] = []) {
+    super(
+      details.map((d) => `${d.path}: ${d.message}`).join("; ") ||
+        error ||
+        `Request failed (${status})`,
+    );
+    this.status = status;
+    this.title = error || `Request failed (${status})`;
+    this.details = details;
+  }
+}
 export async function api<T>(
   path: string,
   options: RequestInit = {},
@@ -30,17 +54,16 @@ export async function api<T>(
       ...options.headers,
     },
   });
-  const data: unknown = await response.json();
+  const data: unknown = await response.json().catch(() => {
+    if (response.ok) throw new Error("The server sent an unreadable reply.");
+    return {};
+  });
   if (!response.ok) {
     const error = data as {
       error?: string;
-      details?: { path: string; message: string }[];
+      details?: ErrorDetail[];
     };
-    throw new Error(
-      error.details?.map((d) => `${d.path}: ${d.message}`).join("; ") ||
-        error.error ||
-        "Request failed",
-    );
+    throw new ApiError(response.status, error.error, error.details);
   }
   return data as T;
 }

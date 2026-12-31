@@ -19,6 +19,7 @@ import {
   sourceLabels,
 } from "./components";
 import { useAction, useData, send } from "./api";
+import { RestoreBackup } from "./restore";
 import type { Rule } from "../shared/types";
 /** A rule as /rules lists it: an identity rule also names the merchant it follows. */
 type ListedRule = Rule & { merchantName?: string | null };
@@ -136,7 +137,8 @@ export default function SettingsPage() {
             <h3>A copy, whenever you need it.</h3>
             <p>
               Download your transactions as a spreadsheet, or a full backup with
-              sources, splits, budgets, rules, and people.
+              sources, splits, budgets, rules, and people. A full backup can be
+              restored here later.
             </p>
             <div className="button-group">
               <a href="/api/export?format=json" className="button">
@@ -147,6 +149,7 @@ export default function SettingsPage() {
                 <Download size={16} />
                 Transactions (CSV)
               </a>
+              <RestoreBackup />
             </div>
           </div>
         </Card>
