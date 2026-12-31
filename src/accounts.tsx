@@ -25,6 +25,9 @@ import {
 } from "./components";
 import type { Account } from "../shared/types";
 import { toast } from "./toast";
+/** "connected" -> "Connected". */
+const humanizeStatus = (status: string) =>
+  status.charAt(0).toUpperCase() + status.slice(1).replaceAll("_", " ");
 export function ConnectButton({
   itemId,
   label = "Connect with Plaid",
@@ -158,7 +161,13 @@ export default function Accounts() {
       )}
       <div className="accounts-grid">
         {bootstrap.accounts.map((a) => {
-          const item = bootstrap.items.find((i) => i.id === a.plaidItemId);
+          const item = bootstrap.items.find((i) => i.id === a.plaidItemId),
+            // A bank account with no connection behind it, e.g. one restored from a backup.
+            unlinked = a.source === "plaid" && !item,
+            needsReconnect =
+              unlinked ||
+              item?.status === "error" ||
+              item?.status === "reconnect";
           return (
             <Card className="account-card" key={a.id}>
               <div className="account-top">
@@ -171,14 +180,18 @@ export default function Accounts() {
                 </span>
                 <Badge
                   tone={
-                    item?.status === "connected"
-                      ? "green"
-                      : item?.status === "error" || item?.status === "reconnect"
-                        ? "amber"
+                    needsReconnect
+                      ? "amber"
+                      : item?.status === "connected"
+                        ? "green"
                         : "neutral"
                   }
                 >
-                  {item?.status ?? "Manual account"}
+                  {needsReconnect
+                    ? "Needs reconnecting"
+                    : item
+                      ? humanizeStatus(item.status)
+                      : "Manual account"}
                 </Badge>
               </div>
               <span className="eyebrow">{a.institution}</span>
@@ -189,7 +202,9 @@ export default function Accounts() {
               <div className="account-sync">
                 {item?.lastSuccess
                   ? "Last synced " + new Date(item.lastSuccess).toLocaleString()
-                  : "Ready for manual entries and imports"}
+                  : unlinked
+                    ? "History kept. Connect this bank again to resume syncing."
+                    : "Ready for manual entries and imports"}
               </div>
               {a.excluded && <Badge>Hidden from spending</Badge>}
               {item?.syncError && (
