@@ -286,13 +286,14 @@ export async function syncItem(
       );
     for (const a of providerAccounts) {
       if (a.balances.iso_currency_code !== "USD") continue;
-      // Reconnecting a bank issues new provider IDs. Reuse the kept account so its history is not counted twice.
+      // Reconnecting a bank issues new provider IDs. Reuse the kept account so its history is not
+      // counted twice: one kept from a disconnected connection, or one a backup restore brought back
+      // as a plain bank account (no connection; restores never carry provider links).
       const previous = known.filter(
         (k) =>
-          !k.active &&
           k.source === "plaid" &&
-          !!k.plaidItemId &&
-          disconnected.has(k.plaidItemId) &&
+          ((!k.active && !!k.plaidItemId && disconnected.has(k.plaidItemId)) ||
+            (!k.plaidItemId && !k.plaidAccountId)) &&
           !!a.mask &&
           k.mask === a.mask &&
           k.type === a.type &&

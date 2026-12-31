@@ -32,7 +32,7 @@ See Plaid's [verification procedure](https://plaid.com/docs/api/webhooks/webhook
 
 ## Reconnect and disconnect
 
-Login-required and invalid-token errors show an actionable reconnect state. Update-mode Link reuses the encrypted access token on the server; successful reauthentication triggers sync. A disconnect calls `/item/remove`, removes the token, and marks all Item accounts inactive. The user explicitly chooses Keep History or Delete Imported History. Connecting the same institution again reuses a kept account with the same type and last four digits, and matches its kept rows to the new provider IDs so history is not counted twice. Independent statement-supported transactions survive the latter.
+Login-required and invalid-token errors show an actionable reconnect state. Update-mode Link reuses the encrypted access token on the server; successful reauthentication triggers sync. A disconnect calls `/item/remove`, removes the token, and marks all Item accounts inactive. The user explicitly chooses Keep History or Delete Imported History. Connecting the same institution again reuses a kept account with the same type and last four digits (one kept from a disconnected connection, or a bank account brought back by a backup restore, which has no connection), and matches its kept rows to the new provider IDs so history is not counted twice. Independent statement-supported transactions survive the latter.
 
 ## Sandbox verification
 

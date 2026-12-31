@@ -8,6 +8,8 @@ import { app } from "../worker/index";
 import type { Env } from "../worker/env";
 import { transactionInput } from "../shared/types";
 import { fakeBackup } from "./fake-backup";
+import { PlaidProvider, syncItem } from "../worker/plaid";
+import { encryptToken } from "../worker/crypto";
 import {
   D1_MAX_PARAMS,
   D1_MAX_SQL_BYTES,
@@ -500,6 +502,103 @@ describe("backup restore", () => {
     });
     // Preview is a POST, but it never writes.
     expect(await ledgerState()).toEqual(before);
+  });
+  it("reconnecting a restored bank reuses its account and does not count history twice", async () => {
+    const plaidEnv = {
+      ...env,
+      PLAID_CLIENT_ID: "fixture-client",
+      PLAID_SECRET: "fixture-secret",
+    } as Env;
+    const feed = (accountId: string, ids: string[]) =>
+      new PlaidProvider(plaidEnv, (async (url: RequestInfo | URL) =>
+        Response.json(
+          String(url).endsWith("/accounts/get")
+            ? {
+                accounts: [
+                  {
+                    account_id: accountId,
+                    name: "Card",
+                    type: "credit",
+                    mask: "1234",
+                    balances: { iso_currency_code: "USD" },
+                  },
+                ],
+              }
+            : {
+                added: ids.map((id) => ({
+                  transaction_id: id,
+                  account_id: accountId,
+                  pending_transaction_id: null,
+                  date: "2026-09-18",
+                  name: "PATEL BROS 1234",
+                  merchant_name: "Patel Brothers",
+                  amount: 10,
+                  iso_currency_code: "USD",
+                  pending: false,
+                  personal_finance_category: {
+                    primary: "FOOD_AND_DRINK",
+                    detailed: "FOOD_AND_DRINK_GROCERIES",
+                    confidence_level: "HIGH",
+                  },
+                })),
+                modified: [],
+                removed: [],
+                next_cursor: "c",
+                has_more: false,
+              },
+        )) as typeof fetch);
+    const db = database(env.DB),
+      item = async (id: string, userId: string) =>
+        db.insert(s.plaidItems).values({
+          id,
+          userId,
+          providerId: "remote-" + id,
+          encryptedToken: await encryptToken(
+            "access",
+            env.TOKEN_ENCRYPTION_KEY,
+            userId,
+          ),
+          institution: "Test bank",
+          createdAt: "",
+        });
+    // User u has two identical purchases from a connected bank, then restores them as user w.
+    await item("item-u", "u");
+    await syncItem(plaidEnv, "u", "item-u", feed("acct-u", ["a1", "a2"]));
+    const backup = await exportBackup();
+    as("w");
+    const restored = (await (
+      await req("/restore", "POST", { mode: "replace", backup })
+    ).json()) as { reconnect: unknown[] };
+    expect(restored.reconnect).toEqual([
+      { name: "Card", institution: "Test bank" },
+    ]);
+    // Reconnecting issues new provider ids: two match the restored rows, the third is new.
+    await item("item-w", "w");
+    const again = feed("acct-w", ["b1", "b2", "b3"]);
+    await syncItem(plaidEnv, "w", "item-w", again);
+    await syncItem(plaidEnv, "w", "item-w", again);
+    const accounts = await db
+      .select()
+      .from(s.accounts)
+      .where(eq(s.accounts.userId, "w"));
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({
+      plaidItemId: "item-w",
+      plaidAccountId: "acct-w",
+      active: true,
+    });
+    const rows = await db
+      .select()
+      .from(s.transactions)
+      .where(eq(s.transactions.userId, "w"));
+    expect(rows.map((r) => r.sourceId).sort()).toEqual(["b1", "b2", "b3"]);
+    const provenance = await db
+      .select()
+      .from(s.sources)
+      .where(eq(s.sources.userId, "w"));
+    expect(provenance.filter((p) => p.sourceId.startsWith("b"))).toHaveLength(
+      3,
+    );
   });
   it("accepts a multipart upload", async () => {
     await seedLedger();
