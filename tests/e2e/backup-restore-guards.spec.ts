@@ -140,8 +140,8 @@ test.fixme("closing the restore dialog returns focus to the button that opened i
 
 // Broken: a backup from anyone with an overall monthly budget (Budgets > overall budget; the demo
 // data has one) is refused with "budgets.N.category Invalid option", because the backup schema's
-// budget category (shared/backup.ts `budget`) omits "Overall". Remove the fixme once fixed.
-test.fixme("a backup with an overall monthly budget can be restored", async ({ page }) => {
+// budget category (shared/backup.ts `budget`) omits "Overall". Fixed.
+test("a backup with an overall monthly budget can be restored", async ({ page }) => {
   await signUp(page, "QA Overall", "ovr");
   const month = today().slice(0, 7);
   const made = await page.request.post("/api/budgets", {

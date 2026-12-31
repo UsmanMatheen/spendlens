@@ -533,7 +533,7 @@ async function readRequest(c: {
     if (!file || typeof file === "string")
       throw new BackupError("Choose a SpendLens backup file to restore.");
     if (file.size > BACKUP_MAX_BYTES)
-      throw new BackupError("The backup file is larger than 10 MB.");
+      throw new BackupError("The backup file is larger than 10 MB. Nothing was changed.");
     return {
       mode: form.get("mode") ?? undefined,
       backup: parseBackupText(await file.text()),
@@ -577,7 +577,7 @@ export function registerRestore(app: App, limit: Limit) {
     // Room for multipart framing around a 10 MB file.
     maxSize: BACKUP_MAX_BYTES + 64 * 1024,
     onError: (c) =>
-      c.json({ error: "The backup file is larger than 10 MB." }, 413),
+      c.json({ error: "The backup file is larger than 10 MB. Nothing was changed." }, 413),
   });
   const invalid = (error: unknown) => {
     if (error instanceof BackupError)

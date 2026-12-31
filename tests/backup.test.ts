@@ -62,6 +62,17 @@ describe("version-1 backup validation", () => {
     });
     expect(backup.budgets).toEqual([]);
   });
+  it("accepts an overall monthly budget alongside category budgets", () => {
+    const backup = validateBackup(
+      file({
+        budgets: [
+          { id: "b1", month: "2026-03", category: "Overall", amountCents: 200000 },
+          { id: "b2", month: "2026-03", category: "Coffee", amountCents: 5000 },
+        ],
+      }),
+    );
+    expect(backup.budgets.map((b) => b.category)).toEqual(["Overall", "Coffee"]);
+  });
   it("accepts an older file whose imports lack account, source type and status", () => {
     const backup = validateBackup(
       file({

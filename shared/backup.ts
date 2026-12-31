@@ -65,7 +65,7 @@ const tokenValue = /^(access|public|link)-(sandbox|development|production)-/i;
  */
 export function parseBackupText(text: string): unknown {
   if (text.length > BACKUP_MAX_BYTES)
-    throw new BackupError("The backup file is larger than 10 MB.");
+    throw new BackupError("The backup file is larger than 10 MB. Nothing was changed.");
   try {
     return JSON.parse(text, function (key, value) {
       if (pollutingKeys.has(key))
@@ -150,7 +150,7 @@ const source = z.object({
 const budget = z.object({
   id: idSchema,
   month: monthSchema,
-  category: categorySchema,
+  category: z.union([categorySchema, z.literal("Overall")]),
   amountCents: centsSchema,
   fixed: z.boolean().default(false),
 });
