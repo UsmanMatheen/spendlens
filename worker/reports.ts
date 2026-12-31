@@ -194,8 +194,11 @@ export function registerReports(app: App) {
       db
         .select({
           id: s.imports.id,
+          accountId: s.imports.accountId,
           filename: s.imports.filename,
           hash: s.imports.hash,
+          sourceType: s.imports.sourceType,
+          status: s.imports.status,
           report: s.imports.report,
           createdAt: s.imports.createdAt,
         })
