@@ -154,6 +154,6 @@ test("a backup with an overall monthly budget can be restored", async ({ page })
   await page.getByRole("button", { name: "Restore from backup" }).click();
   const dialog = page.getByRole("dialog", { name: "Restore from a backup" });
   await choose(dialog, "overall.json", backup);
-  await expect(dialog.getByText("0 transactions, 0 accounts, 0 merchant rules and 1 budget")).toBeVisible();
+  await expect(dialog.getByText("1 budget", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Restore backup" })).toBeVisible();
 });

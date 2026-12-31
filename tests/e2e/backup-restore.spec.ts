@@ -52,9 +52,9 @@ test("a JSON backup restores into a fresh user by merge and by replace; a corrup
   // Merge (the default): the preview says what's in the file and what will be added.
   let dialog = await openRestore(page, "spendlens-backup.json", backup);
   await expect(
-    dialog.getByText(
-      "3 transactions, 1 account, 0 merchant rules and 0 budgets",
-    ),
+    dialog.getByText("3 transactions, 1 account and 1 statement import", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(dialog.getByLabel(/^Merge/)).toBeChecked();
   await expect(

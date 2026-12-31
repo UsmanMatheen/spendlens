@@ -285,14 +285,7 @@ function RestoreDialog({ onClose }: { onClose: () => void }) {
                         : "No transactions"}
                     </dd>
                     <dt>Contains</dt>
-                    <dd>
-                      {listOf([
-                        countOf(p.counts.transactions, "transaction"),
-                        countOf(p.counts.accounts, "account"),
-                        countOf(p.counts.rules, "merchant rule"),
-                        countOf(p.counts.budgets, "budget"),
-                      ])}
-                    </dd>
+                    <dd>{describe(p.counts, "Nothing to restore")}</dd>
                   </dl>
                 </section>
                 <fieldset className="choice-list">
