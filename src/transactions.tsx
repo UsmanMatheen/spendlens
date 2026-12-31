@@ -3,7 +3,7 @@ import { Fragment, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "./toast";
 import {
   Search,
   Plus,
@@ -27,8 +27,8 @@ import {
   Modal,
   Card,
   PageTitle,
-  Empty,
-  Loading,
+  EmptyState,
+  LoadingState,
   ErrorState,
 } from "./components";
 import {
@@ -38,9 +38,9 @@ import {
   typeSchema,
 } from "../shared/types";
 import { cents, money, personalShare } from "../shared/money";
-import { iso, monthDays } from "../shared/analytics";
+import { localToday, monthDays } from "../shared/analytics";
 import {
-  normalizeMerchant,
+  reconcileCreate,
   reconcileEdit,
   ruleFits,
   typeCategory,
@@ -144,12 +144,15 @@ export function Transactions({ review = false }: { review?: boolean }) {
     [bulkCategory, setBulkCategory] = useState("Groceries");
   const search = params.get("search") ?? "",
     category = params.get("category") ?? "",
+    // One merchant across every name the bank uses for it (from "The places in your everyday").
+    merchantEntityId = params.get("merchantEntityId") ?? "",
+    merchantName = params.get("merchant") || "this merchant",
     // A search looks through every date unless the person set a date range themselves.
     allDates = !!search && !params.has("from") && !params.has("to"),
     from = params.get("from") ?? (allDates ? "" : month + "-01"),
     to = params.get("to") ?? (allDates ? "" : month + "-" + monthDays(month));
   const query = useData<TransactionPage>(
-    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(review ? { review: "true" } : allDates ? {} : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
+    `/transactions?${new URLSearchParams({ page: String(page), search, category, ...(merchantEntityId ? { merchantEntityId } : {}), ...(review ? { review: "true" } : allDates ? {} : { from, to }), ...(params.get("account") || (!review && account) ? { account: params.get("account") || account } : {}) })}`,
   );
   // What applying the bulk category would do to each selected row on this page (same rule as the
   // server), so type changes are announced and an impossible change is stopped before saving.
@@ -253,6 +256,26 @@ export function Transactions({ review = false }: { review?: boolean }) {
             )}
           </div>
         )}
+        {merchantEntityId && (
+          <p className="filter-chip" role="status">
+            Showing all names for {merchantName}
+            <button
+              type="button"
+              className="text-button"
+              aria-label={`Clear the ${merchantName} filter`}
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.delete("merchantEntityId");
+                next.delete("merchant");
+                setParams(next);
+                setPage(1);
+                setSelected(new Set());
+              }}
+            >
+              Clear
+            </button>
+          </p>
+        )}
         {selected.size > 0 && (
           <>
             <div className="bulk-bar">
@@ -323,10 +346,14 @@ export function Transactions({ review = false }: { review?: boolean }) {
             )}
           </>
         )}
-        {query.isLoading ? (
-          <Loading />
-        ) : query.error ? (
-          <ErrorState error={query.error} />
+        {query.error ? (
+          <ErrorState
+            error={query.error}
+            title="We couldn’t load your transactions"
+            retry={() => void query.refetch()}
+          />
+        ) : query.isLoading ? (
+          <LoadingState label="Loading transactions…" rows={6} />
         ) : query.data?.rows.length ? (
           <>
             <TransactionList
@@ -367,7 +394,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
             </div>
           </>
         ) : (
-          <Empty
+          <EmptyState
             title={
               review
                 ? "All caught up. A clearer picture."
@@ -379,7 +406,7 @@ export function Transactions({ review = false }: { review?: boolean }) {
               : allDates
                 ? `No transactions match “${search}” on any date.`
                 : "Try another filter or add your first expense."}
-          </Empty>
+          </EmptyState>
         )}
       </Card>
     </>
@@ -427,10 +454,14 @@ export function TransactionEditor({
       }
       wide
     >
-      {id && query.isLoading ? (
-        <Loading />
-      ) : id && query.error ? (
-        <ErrorState error={query.error} />
+      {id && query.error ? (
+        <ErrorState
+          error={query.error}
+          title="We couldn’t load this transaction"
+          retry={() => void query.refetch()}
+        />
+      ) : id && query.isLoading ? (
+        <LoadingState label="Loading transaction…" rows={4} />
       ) : (
         <TransactionForm
           key={id ?? "new"}
@@ -449,6 +480,22 @@ const typeName = (type: string) => {
   const words = type.replaceAll("_", " ");
   return words[0].toUpperCase() + words.slice(1);
 };
+/**
+ * The shared rules explain every pairing of category and type at once. When the refusal is a
+ * category that doesn't go with the type, the dialog names only that pair and how to fix it.
+ */
+function conflictReason(error: string, category: string, type: string) {
+  const conflict = `${category} doesn't go with the type ${type.replaceAll("_", " ")}.`;
+  if (!error.startsWith(conflict)) return error;
+  const own = typeCategory(type as Transaction["type"]);
+  if (own === "Income")
+    return `${conflict} Choose Income or Other, or change the type to Refund.`;
+  if (own === "Transfers")
+    return `${conflict} Choose Transfers or Other, or change the type to Expense.`;
+  return `${conflict} Choose a spending category, or change the type to ${
+    category === "Income" ? "Income" : "Internal transfer"
+  }.`;
+}
 /** How a row of this type will count, in words, for the note shown when an edit changes type. */
 function typeEffect(
   type: string,
@@ -533,7 +580,7 @@ function TransactionForm({
       merchant: t?.merchant ?? "",
       description: t?.description ?? "",
       amount: t ? (t.amountCents / 100).toFixed(2) : "",
-      date: t?.date ?? iso(new Date()),
+      date: t?.date ?? localToday(),
       accountId: t?.accountId ?? bootstrap.accounts[0]?.id ?? "",
       category: t?.category ?? "Other",
       type: t?.type ?? "expense",
@@ -559,63 +606,68 @@ function TransactionForm({
   const previousType = useRef<Transaction["type"]>(t?.type ?? "expense");
   // Which of type and category the person chose themselves; the other one may follow it.
   const userSet = useRef({ type: false, category: false });
-  const action = useAction(async (data: FormValues) => {
-    const amount = cents(data.amount);
-    if (amount < 0)
-      throw new Error(
-        "Enter a positive amount and choose the transaction type.",
-      );
-    const split = makeSplit(data.splitMode, data.splitValue);
-    personalShare(amount, split);
-    const common = {
-      merchant: data.merchant,
-      amountCents: amount,
-      date: data.date,
-      accountId: data.accountId,
-      // On an edit, a category the user left alone is not sent, so the row keeps where it came
-      // from (a rule, the bank, the transaction type) instead of becoming the user's choice.
-      ...(!t || dirtyFields.category ? { category: data.category } : {}),
-      type: data.type,
-      notes: data.notes,
-      tags: data.tags
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
-      split,
-      learn: data.learn,
-      // Only with a rule, and only when there are past rows to refile (the API rejects it alone).
-      ...(data.learn && data.applyToPast && pastCount > 0
-        ? { applyToPast: true }
-        : {}),
-      excluded: data.excluded,
-      recurring: data.recurring,
-      // "Save & confirm" on a row in review is the confirmation, even when nothing else changed.
-      ...(t?.review ? { review: false } : {}),
-      ...(data.refundPurchaseId
-        ? { refundPurchaseId: data.refundPurchaseId }
-        : {}),
-    };
-    if (t)
-      return send<{ appliedToPast?: number }>(
-        "/transactions/" + t.id,
-        common,
+  const action = useAction(
+    async (data: FormValues) => {
+      const amount = cents(data.amount);
+      if (amount < 0)
+        throw new Error(
+          "Enter a positive amount and choose the transaction type.",
+        );
+      const split = makeSplit(data.splitMode, data.splitValue);
+      personalShare(amount, split);
+      const common = {
+        merchant: data.merchant,
+        amountCents: amount,
+        date: data.date,
+        accountId: data.accountId,
+        // On an edit, a category the user left alone is not sent, so the row keeps where it came
+        // from (a rule, the bank, the transaction type) instead of becoming the user's choice.
+        ...(!t || dirtyFields.category ? { category: data.category } : {}),
+        type: data.type,
+        notes: data.notes,
+        tags: data.tags
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+        split,
+        learn: data.learn,
+        // Only with a rule, and only when there are past rows to refile (the API rejects it alone).
+        ...(data.learn && data.applyToPast && pastCount > 0
+          ? { applyToPast: true }
+          : {}),
+        excluded: data.excluded,
+        recurring: data.recurring,
+        // "Save & confirm" on a row in review is the confirmation, even when nothing else changed.
+        ...(t?.review ? { review: false } : {}),
+        ...(data.refundPurchaseId
+          ? { refundPurchaseId: data.refundPurchaseId }
+          : {}),
+      };
+      if (t)
+        return send<{ appliedToPast?: number }>(
+          "/transactions/" + t.id,
+          common,
+          "PATCH",
+        );
+      const result = await send<{ id: string }>("/transactions", {
+        ...common,
+        description: data.description || data.merchant,
+        direction: ["income", "refund", "reward", "reimbursement"].includes(
+          data.type,
+        )
+          ? "credit"
+          : "debit",
+      });
+      return send(
+        "/transactions/" + result.id,
+        { split, excluded: data.excluded, recurring: data.recurring },
         "PATCH",
       );
-    const result = await send<{ id: string }>("/transactions", {
-      ...common,
-      description: data.description || data.merchant,
-      direction: ["income", "refund", "reward", "reimbursement"].includes(
-        data.type,
-      )
-        ? "credit"
-        : "debit",
-    });
-    return send(
-      "/transactions/" + result.id,
-      { split, excluded: data.excluded, recurring: data.recurring },
-      "PATCH",
-    );
-  }, "");
+      // The dialog shows a refusal inline, next to the fields it is about; no toast as well.
+    },
+    "",
+    { inlineError: true },
+  );
   const merge = useAction(
     () => send("/transactions/" + t?.id + "/merge", { targetId: mergeId }),
     "Duplicate merged",
@@ -632,33 +684,35 @@ function TransactionForm({
     ruleCategory = watch("category");
   // How many past transactions a new rule would refile; asked again when merchant or category change.
   const rulePreview = useQuery({
-    queryKey: ["rule-preview", ruleMerchant, ruleCategory],
+    queryKey: ["rule-preview", ruleMerchant, ruleCategory, t?.id],
     queryFn: () =>
-      api<{ pattern: string; count: number }>(
-        `/rules/preview?${new URLSearchParams({ merchant: ruleMerchant, category: ruleCategory })}`,
+      api<{ pattern: string; merchantEntityId: string | null; count: number }>(
+        // excludeId leaves out the row being edited: saving makes it your own choice, so it is
+        // not one of the past rows the rule would refile.
+        `/rules/preview?${new URLSearchParams({ merchant: ruleMerchant, category: ruleCategory, ...(t ? { excludeId: t.id } : {}) })}`,
       ),
     enabled: !!t && learn && !!ruleMerchant,
   });
-  // The preview also counts the row being edited when a keyword or bank set its category. Saving
-  // makes that row the user's own choice, so it is not one of the "past" rows the rule refiles.
-  const selfCounted =
-    !!t &&
-    !!rulePreview.data &&
-    t.classificationSource !== "user" &&
-    normalizeMerchant(t.merchant).toLowerCase() === rulePreview.data.pattern &&
-    (t.category !== ruleCategory || t.classificationSource !== "rule");
-  const pastCount = learn
-    ? Math.max(0, (rulePreview.data?.count ?? 0) - (selfCounted ? 1 : 0))
-    : 0;
+  const pastCount = learn ? (rulePreview.data?.count ?? 0) : 0;
   // Transfers are your own money moving, so there is no share to split.
   const type = watch("type"),
     kind = flow(type),
     category = watch("category");
   // What saving would do to this row's type and category, or why it can't be saved.
+  // A new row is judged as the server will judge it (reconcileCreate), with the direction its
+  // type gives it; a money-back row with no category yet is left to the required field.
   const coherent = t
     ? reconcileEdit(t, { type: type as Transaction["type"], category })
-    : null;
-  const coherenceError = coherent && "error" in coherent ? coherent.error : "";
+    : category
+      ? reconcileCreate(flow(type) === "in" ? "credit" : "debit", {
+          type: type as Transaction["type"],
+          category,
+        })
+      : null;
+  const coherenceError =
+    coherent && "error" in coherent
+      ? conflictReason(coherent.error, category, type)
+      : "";
   const splitMode = watch("splitMode"),
     amount = watch("amount"),
     splitValue = watch("splitValue");
@@ -970,7 +1024,7 @@ function TransactionForm({
             </label>
           </div>
           {coherenceError ? (
-            <p role="alert" className="inline-error">
+            <p id="tx-coherence" role="alert" className="inline-error">
               {coherenceError}
             </p>
           ) : (
@@ -1045,6 +1099,14 @@ function TransactionForm({
               <input type="checkbox" {...register("learn")} />
               Always use this category for this merchant
             </label>
+            {learn && rulePreview.data && (
+              // What the rule will match, as the server will save it (it may be an existing rule).
+              <p className="sub-option rule-scope">
+                {rulePreview.data.merchantEntityId
+                  ? `Applies to every name your bank uses for this merchant, and to imports matching “${rulePreview.data.pattern}”.`
+                  : `Applies to transactions matching “${rulePreview.data.pattern}”.`}
+              </p>
+            )}
             {pastCount > 0 && (
               <label className="sub-option">
                 <input type="checkbox" {...register("applyToPast")} />
@@ -1066,9 +1128,10 @@ function TransactionForm({
               {error}
             </p>
           )}
-          {action.error && (
+          {/* A live refusal above already says why; a stale server one would repeat it. */}
+          {action.error && !coherenceError && (
             <p role="alert" className="inline-error">
-              {action.error.message}
+              {conflictReason(action.error.message, category, type)}
             </p>
           )}
           <div className="form-actions">
@@ -1086,6 +1149,7 @@ function TransactionForm({
                 !bootstrap.accounts.length ||
                 !!coherenceError
               }
+              aria-describedby={coherenceError ? "tx-coherence" : undefined}
             >
               {action.isPending
                 ? "Saving…"

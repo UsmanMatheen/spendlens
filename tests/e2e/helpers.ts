@@ -1,6 +1,22 @@
 import { expect, type Page } from "@playwright/test";
 
-export const today = () => new Date().toISOString().slice(0, 10);
+/**
+ * Every spec runs the browser in this zone (playwright.config.ts sets timezoneId),
+ * so dates built here match the app's local "today" whatever the machine's zone is.
+ */
+export const TEST_TZ = "America/Chicago";
+
+/** A date as YYYY-MM-DD in a zone (the test zone by default). */
+export const localDate = (d: Date, timeZone = TEST_TZ) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+
+/** Today where the test browser is: the app's "today", not the UTC date. */
+export const today = () => localDate(new Date());
 
 export const mainNav = (page: Page, name: string) =>
   page

@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { TEST_TZ } from "./tests/e2e/helpers";
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: false,
@@ -8,6 +9,8 @@ export default defineConfig({
   reporter: "list",
   use: {
     baseURL: "http://127.0.0.1:5173",
+    // Pin the browser zone so CSV dates built in Node match the app's local "today".
+    timezoneId: TEST_TZ,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },

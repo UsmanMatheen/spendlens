@@ -12,17 +12,19 @@ import {
   Table,
   AlertCircle,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "./toast";
 import { api, send, useAction, useData } from "./api";
 import {
   PageTitle,
   Card,
   useApp,
   Badge,
-  Empty,
+  EmptyState,
+  QueryState,
   Modal,
   Confirm,
   sourceLabels,
+  countOf,
 } from "./components";
 import { ConnectButton } from "./accounts";
 import { parseCSV, parseStatementText, sha256 } from "../shared/imports";
@@ -488,54 +490,69 @@ export default function Imports() {
       )}
       <Card
         title="Your import history"
-        action={<Badge>{history.data?.length ?? 0} imports</Badge>}
+        action={
+          history.data && (
+            <Badge>{`${history.data.length} import${history.data.length === 1 ? "" : "s"}`}</Badge>
+          )
+        }
       >
-        {history.data?.length ? (
-          <div className="import-history">
-            {history.data.map((i) => (
-              <div key={i.id}>
-                <span className="document-icon">
-                  <FileText size={20} />
-                </span>
-                <button
-                  className="import-name"
-                  onClick={async () => {
-                    const item = await api<ImportRecord>("/imports/" + i.id);
-                    if (item.status === "committed") setReport(item);
-                    else
-                      setPreview({
-                        id: item.id,
-                        duplicateFile: false,
-                        rows: item.rows ?? [],
-                        report: item.report,
-                      });
-                  }}
-                >
-                  <strong>{i.filename}</strong>
-                  <small>
-                    {new Date(i.createdAt).toLocaleDateString()} ·{" "}
-                    {i.report.detected} transactions · {i.report.matched}{" "}
-                    matched
-                  </small>
-                </button>
-                <Badge tone={i.status === "committed" ? "green" : "amber"}>
-                  {i.status === "committed" ? "Imported" : "Needs confirmation"}
-                </Badge>
-                <button
-                  className="icon-button"
-                  aria-label={"Delete " + i.filename}
-                  onClick={() => setDeleting(i.id)}
-                >
-                  <Trash2 size={16} />
-                </button>
+        <QueryState
+          query={history}
+          errorTitle="We couldn’t load your import history"
+        >
+          {(imports) =>
+            imports.length ? (
+              <div className="import-history">
+                {imports.map((i) => (
+                  <div key={i.id}>
+                    <span className="document-icon">
+                      <FileText size={20} />
+                    </span>
+                    <button
+                      className="import-name"
+                      onClick={async () => {
+                        const item = await api<ImportRecord>(
+                          "/imports/" + i.id,
+                        );
+                        if (item.status === "committed") setReport(item);
+                        else
+                          setPreview({
+                            id: item.id,
+                            duplicateFile: false,
+                            rows: item.rows ?? [],
+                            report: item.report,
+                          });
+                      }}
+                    >
+                      <strong>{i.filename}</strong>
+                      <small>
+                        {new Date(i.createdAt).toLocaleDateString()} ·{" "}
+                        {countOf(i.report.detected, "transaction")} ·{" "}
+                        {i.report.matched} matched
+                      </small>
+                    </button>
+                    <Badge tone={i.status === "committed" ? "green" : "amber"}>
+                      {i.status === "committed"
+                        ? "Imported"
+                        : "Needs confirmation"}
+                    </Badge>
+                    <button
+                      className="icon-button"
+                      aria-label={"Delete " + i.filename}
+                      onClick={() => setDeleting(i.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : (
-          <Empty title="A clean slate for your statements">
-            Your imports and reconciliation reports will be saved here.
-          </Empty>
-        )}
+            ) : (
+              <EmptyState title="A clean slate for your statements">
+                Your imports and reconciliation reports will be saved here.
+              </EmptyState>
+            )
+          }
+        </QueryState>
       </Card>
       <Modal
         open={!!preview}
@@ -795,7 +812,9 @@ function Reconciliation({ report: r }: { report: ImportReport }) {
       {r.possible > 0 && (
         <div className="notice amber">
           <AlertCircle size={18} />
-          {r.possible} possible duplicates will need your review.
+          {r.possible === 1
+            ? "1 possible duplicate will need your review."
+            : `${r.possible} possible duplicates will need your review.`}
         </div>
       )}
       {r.differenceCents !== null && (

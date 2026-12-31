@@ -64,9 +64,11 @@ export function personalShare(amount: number, split: Split): number {
       return split.amountCents;
   }
 }
+/** Formats cents for display. Negatives use a true minus sign (U+2212): "−$5.50", never "-$5.50". */
 export const money = (amount: number, currency = "USD") =>
+  (amount < 0 ? "\u2212" : "") +
   new Intl.NumberFormat("en-US", { style: "currency", currency }).format(
-    amount / 100,
+    Math.abs(amount) / 100,
   );
 export const median = (numbers: number[]): number => {
   const a = [...numbers].sort((x, y) => x - y);

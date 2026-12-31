@@ -5,10 +5,9 @@ import { today, mainNav, signUp, addManualAccount, importCsv } from "./helpers";
 // the product is fixed; remove the fixme to turn it into a regression test.
 
 const lastMonthDay = () => {
-  const d = new Date();
-  d.setDate(1);
-  d.setMonth(d.getMonth() - 1);
-  return d.toISOString().slice(0, 8) + "15";
+  const [y, m] = today().split("-").map(Number);
+  const prev = m === 1 ? [y - 1, 12] : [y, m - 1];
+  return `${prev[0]}-${String(prev[1]).padStart(2, "0")}-15`;
 };
 
 // Broken: the Review inbox nav item always shows the "waiting" dot, even with nothing to review
@@ -26,9 +25,7 @@ test("review inbox dot only shows when something needs review", async ({
 
 // Confusing: the overview says "N transactions need review" for the selected month,
 // while the Review inbox lists every month, so the two numbers disagree.
-test("overview review count matches the review inbox", async ({
-  page,
-}) => {
+test("overview review count matches the review inbox", async ({ page }) => {
   await signUp(page, "QA Count", "cnt");
   await addManualAccount(page);
   await importCsv(
@@ -44,9 +41,7 @@ test("overview review count matches the review inbox", async ({
 
 // Polish: the last x-axis label of "The month so far" chart is clipped
 // ("Dec 31" renders as "Dec 3") because it overflows the chart's right edge.
-test("overview trend chart labels fit inside the chart", async ({
-  page,
-}) => {
+test("overview trend chart labels fit inside the chart", async ({ page }) => {
   await signUp(page, "QA Chart", "chart");
   await addManualAccount(page);
   await importCsv(

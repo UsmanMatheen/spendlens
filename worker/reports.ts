@@ -5,16 +5,9 @@ import { HTTPException } from "hono/http-exception";
 import type { Env } from "./env";
 import * as s from "./schema";
 import { database, ledgerRows } from "./store";
-import { iso, shiftMonth, monthDays } from "../shared/analytics";
-import { moved, total } from "../shared/ledger";
-import { cents, sum } from "../shared/money";
-import {
-  categories,
-  nonSpendingCategories,
-  querySchema,
-  type FinancialQuery,
-  type Transaction,
-} from "../shared/types";
+import { shiftMonth, monthDays, todayFor } from "../shared/analytics";
+import { querySchema } from "../shared/types";
+import { answerQuery, matchQuery, parseQuestion } from "../shared/query";
 import { WorkersAIProvider } from "./ai";
 type App = Hono<{
   Bindings: Env;
@@ -25,79 +18,21 @@ export function registerReports(app: App) {
     const { question } = z
         .object({ question: z.string().trim().min(3).max(500) })
         .parse(await c.req.json()),
-      today = iso(new Date()),
-      month = today.slice(0, 7),
-      lower = question.toLowerCase();
-    let from = month + "-01",
-      to = today;
-    if (/last (three|3) months/.test(lower))
-      from = shiftMonth(month, -3) + "-01";
-    else if (/last month/.test(lower) && !lower.includes("compare")) {
-      from = shiftMonth(month, -1) + "-01";
-      to = shiftMonth(month, -1) + "-" + monthDays(shiftMonth(month, -1));
-    } else if (lower.includes("last weekend")) {
-      const d = new Date(today + "T12:00:00Z");
-      const offset = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
-      d.setUTCDate(d.getUTCDate() - offset);
-      to = iso(d);
-      d.setUTCDate(d.getUTCDate() - 1);
-      from = iso(d);
-    }
-    const category = categories.find((x) => lower.includes(x.toLowerCase())),
-      amount = /over\s*\$?(\d+(?:\.\d{1,2})?)/.exec(lower);
+      today = todayFor(c.req.header("X-Timezone"));
     const knownMerchants = await database(c.env.DB)
       .selectDistinct({ merchant: s.transactions.merchant })
       .from(s.transactions)
       .where(eq(s.transactions.userId, c.get("userId")));
-    const merchant = [
+    const parsed = parseQuestion(question, today, [
       ...knownMerchants.map((m) => m.merchant),
       "DoorDash",
       "Amazon",
       "Patel Brothers",
       "ComEd",
       "Netflix",
-    ].find((m) => lower.includes(m.toLowerCase()));
-    let query: FinancialQuery = {
-      intent: lower.includes("compare")
-        ? "compare"
-        : lower.includes("show")
-          ? "list"
-          : "aggregate",
-      metric: lower.includes("gross") ? "gross" : "personal",
-      from,
-      to,
-      ...(category ? { category } : {}),
-      ...(amount ? { minCents: cents(amount[1]) + 1 } : {}),
-      ...(merchant ? { merchant } : {}),
-    };
-    const monthNames = [
-      "january",
-      "february",
-      "march",
-      "april",
-      "may",
-      "june",
-      "july",
-      "august",
-      "september",
-      "october",
-      "november",
-      "december",
-    ];
-    const namedMonth = monthNames.findIndex((name) => lower.includes(name));
-    if (namedMonth >= 0) {
-      let year = new Date().getUTCFullYear();
-      if (namedMonth > new Date().getUTCMonth()) year--;
-      const m = year + "-" + String(namedMonth + 1).padStart(2, "0");
-      query = { ...query, from: m + "-01", to: m + "-" + monthDays(m) };
-    }
-    if (
-      !category &&
-      !merchant &&
-      !amount &&
-      (!/spend|spent|personal|gross|weekend|month/.test(lower) ||
-        /\b(on|at|for)\s+\w/.test(lower))
-    ) {
+    ]);
+    let query = parsed.query;
+    if (parsed.needsAI) {
       if (c.env.AI_ENABLED !== "true")
         throw new HTTPException(422, {
           message:
@@ -125,30 +60,10 @@ export function registerReports(app: App) {
       ).parseFinancialQuery(question, today);
     }
     query = querySchema.parse(query);
-    // Income and Transfers are never spending, so their answer is the money that moved.
-    // Income is net: an income reversal going out (a payroll clawback) reduces it.
-    const personal = query.metric === "personal",
-      amountOf = (rows: Transaction[]) =>
-        query.category === "Income"
-          ? sum(
-              rows.map(
-                (t) => (t.direction === "debit" ? -1 : 1) * moved(t, personal),
-              ),
-            )
-          : (nonSpendingCategories as readonly string[]).includes(
-                query.category ?? "",
-              )
-            ? sum(rows.map((t) => moved(t, personal)))
-            : total(rows, personal);
     const db = database(c.env.DB),
-      rows = await ledgerRows(db, c.get("userId"), query.from, query.to),
-      filtered = rows.filter(
-        (t) =>
-          (!query.category || t.category === query.category) &&
-          (!query.merchant ||
-            t.merchant.toLowerCase().includes(query.merchant.toLowerCase())) &&
-          (!query.minCents || t.amountCents >= query.minCents) &&
-          (!query.tag || t.tags.includes(query.tag)),
+      filtered = matchQuery(
+        query,
+        await ledgerRows(db, c.get("userId"), query.from, query.to),
       );
     let previousCents: number | null = null;
     if (query.intent === "compare") {
@@ -159,28 +74,17 @@ export function registerReports(app: App) {
           String(
             Math.min(Number(query.to.slice(8)), monthDays(previous)),
           ).padStart(2, "0");
-      const before = await ledgerRows(
-        db,
-        c.get("userId"),
-        previous + "-01",
-        previousTo,
-      );
-      previousCents = amountOf(
-        before.filter(
-          (t) =>
-            (!query.category || t.category === query.category) &&
-            (!query.merchant ||
-              t.merchant
-                .toLowerCase()
-                .includes(query.merchant.toLowerCase())) &&
-            (!query.minCents || t.amountCents >= query.minCents) &&
-            (!query.tag || t.tags.includes(query.tag)),
+      previousCents = answerQuery(
+        query,
+        matchQuery(
+          query,
+          await ledgerRows(db, c.get("userId"), previous + "-01", previousTo),
         ),
-      );
+      ).totalCents;
     }
     return c.json({
       query,
-      totalCents: amountOf(filtered),
+      ...answerQuery(query, filtered),
       previousCents,
       count: filtered.length,
       transactions: filtered.slice(0, 100),

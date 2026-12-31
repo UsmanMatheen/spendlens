@@ -33,21 +33,31 @@ import {
   Progress,
   Badge,
   Modal,
-  Empty,
+  EmptyState,
   Loading,
+  LoadingState,
+  QueryState,
   ErrorState,
   CategoryIcon,
   Confirm,
   budgetStatus,
   axisMoney,
+  compactMoney,
+  MoneyBarTooltip,
+  NetRefund,
+  comparedWithLastMonth,
+  countOf,
+  chartColors,
+  chartTick,
 } from "./components";
-import { useAnalytics, chartColors } from "./overview";
+import { useAnalytics } from "./overview";
 import {
   spendingCategories,
   type FinancialQuery,
   type Transaction,
 } from "../shared/types";
 import { money, cents, sum, ratio } from "../shared/money";
+import { localToday } from "../shared/analytics";
 import { TransactionList } from "./transaction-list";
 export function Budgets() {
   const { month, bootstrap } = useApp(),
@@ -75,8 +85,9 @@ export function Budgets() {
     (id: string) => send("/budgets/" + id, {}, "DELETE"),
     "Budget deleted",
   );
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const data = a.data,
     budgets = bootstrap.budgets.filter(
@@ -103,17 +114,24 @@ export function Budgets() {
       <div className="metrics-grid three">
         <Metric
           featured
-          label="YOUR MONTHLY PLAN"
+          label="Your monthly plan"
           value={money(data.budgetCents)}
           detail="Personal spending · after splits"
         />
         <Metric
-          label="ROOM REMAINING"
-          value={money(data.remainingCents)}
-          detail={`${money(data.obligationsCents)} reserved for expected bills`}
+          label="Room remaining"
+          // Without a plan there is no room to measure: never a negative remaining.
+          value={
+            data.budgetCents ? money(data.remainingCents) : "Set your budget"
+          }
+          detail={
+            data.budgetCents
+              ? `${money(data.obligationsCents)} reserved for expected bills`
+              : "A plan makes room for possibilities"
+          }
         />
         <Metric
-          label="CURRENT OUTLOOK"
+          label="Current outlook"
           value={data.budgetState}
           detail="Based on projected spend and obligations"
         />
@@ -339,9 +357,9 @@ export function Budgets() {
       >
         <div className="modal-body">
           {data.historyDays < 60 ? (
-            <Empty title="A little more history will help">
+            <EmptyState title="A little more history will help">
               Import at least two months for useful suggestions.
-            </Empty>
+            </EmptyState>
           ) : (
             data.categories
               .filter((c) => c.historicalMedianCents > 0)
@@ -412,40 +430,44 @@ function Goals() {
         </button>
       }
     >
-      {goals.data?.filter((g) => g.month === month).length ? (
-        goals.data
-          .filter((g) => g.month === month)
-          .map((g) => {
-            const spent =
-              g.category === "Overall"
-                ? (a.data?.personalCents ?? 0)
-                : (a.data?.categories.find((c) => c.category === g.category)
-                    ?.amountCents ?? 0);
-            return (
-              <div className="goal-row" key={g.id}>
-                <div>
-                  <strong>{g.name}</strong>
-                  <small>
-                    {money(spent)} of {money(g.targetCents)} spending limit
-                  </small>
-                  <Progress value={spent} max={g.targetCents} />
-                </div>
-                <button
-                  className="icon-button"
-                  aria-label={"Delete goal " + g.name}
-                  onClick={() => remove.mutate(g.id)}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            );
-          })
-      ) : (
-        <p className="quiet-note">
-          Set a category or overall spending limit that you want to keep in
-          view.
-        </p>
-      )}
+      <QueryState query={goals} loading={<LoadingState rows={2} />}>
+        {(all) =>
+          all.some((g) => g.month === month) ? (
+            all
+              .filter((g) => g.month === month)
+              .map((g) => {
+                const spent =
+                  g.category === "Overall"
+                    ? (a.data?.personalCents ?? 0)
+                    : (a.data?.categories.find((c) => c.category === g.category)
+                        ?.amountCents ?? 0);
+                return (
+                  <div className="goal-row" key={g.id}>
+                    <div>
+                      <strong>{g.name}</strong>
+                      <small>
+                        {money(spent)} of {money(g.targetCents)} spending limit
+                      </small>
+                      <Progress value={spent} max={g.targetCents} />
+                    </div>
+                    <button
+                      className="icon-button"
+                      aria-label={"Delete goal " + g.name}
+                      onClick={() => remove.mutate(g.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                );
+              })
+          ) : (
+            <EmptyState title="No goals this month">
+              Set a category or overall spending limit that you want to keep in
+              view.
+            </EmptyState>
+          )
+        }
+      </QueryState>
       <Modal
         open={open}
         onClose={() => setOpen(false)}
@@ -489,6 +511,45 @@ function Goals() {
     </Card>
   );
 }
+/**
+ * What an answer with no matching rows says, from the question's own filters: "No charges at
+ * Amazon in December 2026." A charge question never lists refunds or credits, so it says so
+ * and points to the spending question that would include them.
+ */
+function emptyAnswer(q: FinancialQuery) {
+  const kind =
+    q.category === "Income"
+      ? "income"
+      : q.category === "Transfers"
+        ? "transfers"
+        : q.charges
+          ? "charges"
+          : "spending";
+  const sameMonth =
+    q.from.endsWith("-01") && q.from.slice(0, 7) === q.to.slice(0, 7);
+  const period = sameMonth
+    ? "in " +
+      new Date(q.from + "T12:00:00Z").toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+      })
+    : `from ${q.from} through ${q.to}`;
+  const where = [
+    q.merchant ? "at " + q.merchant : "",
+    q.category &&
+    !["Income", "Transfers"].includes(q.category) &&
+    q.category.toLowerCase() !== q.merchant?.toLowerCase()
+      ? "in " + q.category
+      : "",
+    q.minCents ? "over " + money(q.minCents) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const sentence = `No ${kind}${where ? " " + where : ""} ${period}.`;
+  return q.charges
+    ? `${sentence} Charge questions list purchases only, not refunds or credits. Ask about ${q.merchant ?? q.category ?? "your"} spending to include them.`
+    : sentence;
+}
 export function Insights() {
   const a = useAnalytics(),
     navigate = useNavigate(),
@@ -497,6 +558,7 @@ export function Insights() {
     [result, setResult] = useState<{
       query: FinancialQuery;
       totalCents: number;
+      netRefundCents?: number;
       previousCents: number | null;
       count: number;
       transactions: Transaction[];
@@ -505,10 +567,25 @@ export function Insights() {
     () => send<NonNullable<typeof result>>("/query", { question }),
     "",
   );
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const d = a.data;
+  // Biggest moves first, either way (a drop to $0 counts); unchanged categories are left out,
+  // and categories with only a net refund follow the moves.
+  const changed = d.categories
+    .filter(
+      (c) =>
+        c.differenceCents !== 0 ||
+        (c.amountCents === 0 && c.netRefundCents > 0),
+    )
+    .sort(
+      (x, y) =>
+        Math.abs(y.differenceCents) - Math.abs(x.differenceCents) ||
+        y.netRefundCents - x.netRefundCents,
+    )
+    .slice(0, 8);
   return (
     <>
       <PageTitle
@@ -537,7 +614,12 @@ export function Insights() {
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="How much did I spend on groceries?"
             />
-            <button className="button" disabled={ask.isPending}>
+            <button
+              className="button"
+              disabled={ask.isPending}
+              // The word is hidden on phones, so the button keeps its name there.
+              aria-label={ask.isPending ? "Looking…" : "Ask"}
+            >
               <Send size={17} />
               <span>{ask.isPending ? "Looking…" : "Ask"}</span>
             </button>
@@ -546,7 +628,11 @@ export function Insights() {
       </Card>
       {result && (
         <Card
-          title={`${money(result.totalCents)} · ${result.count} matching record${result.count === 1 ? "" : "s"}`}
+          title={
+            result.count
+              ? `${money(result.totalCents)} · ${result.count} matching record${result.count === 1 ? "" : "s"}`
+              : "Nothing matched"
+          }
           action={
             // Income and Transfers answers are money received or moved, never spending.
             <Badge>
@@ -555,35 +641,48 @@ export function Insights() {
                 ? "received"
                 : result.query.category === "Transfers"
                   ? "moved"
-                  : "spending"}
+                  : result.query.charges
+                    ? "charges"
+                    : "spending"}
             </Badge>
           }
         >
           <p className="help-text">
             {result.query.from} through {result.query.to}
             {result.query.category ? " · " + result.query.category : ""}
-            {result.query.merchant ? " · " + result.query.merchant : ""}
+            {result.query.merchant &&
+            result.query.merchant.toLowerCase() !==
+              result.query.category?.toLowerCase()
+              ? " · " + result.query.merchant
+              : ""}
             {result.previousCents !== null
               ? " · Previous equivalent period: " + money(result.previousCents)
               : ""}
           </p>
-          <TransactionList rows={result.transactions.slice(0, 5)} compact />
+          <NetRefund cents={result.netRefundCents ?? 0} />
+          {result.count ? (
+            <TransactionList rows={result.transactions.slice(0, 5)} compact />
+          ) : (
+            <p className="query-empty" role="status">
+              {emptyAnswer(result.query)}
+            </p>
+          )}
         </Card>
       )}
       <div className="metrics-grid three">
         <Metric
-          label="NO-SPEND DAYS"
+          label="No-spend days"
           value={String(d.noSpendDays)}
-          detail={`Out of ${d.elapsed} elapsed days`}
+          detail={`Out of ${countOf(d.elapsed, "elapsed day")}`}
           icon={CalendarDays}
         />
         <Metric
-          label="FEES & INTEREST"
+          label="Fees & interest"
           value={money(d.feesCents)}
           detail="A clear view of avoidable costs"
         />
         <Metric
-          label="SHARED WITH OTHERS"
+          label="Shared with others"
           value={money(d.sharedCents)}
           detail="Kept out of your personal spending"
           icon={Users}
@@ -591,8 +690,13 @@ export function Insights() {
       </div>
       <div className="two-columns">
         <Card title="What changed" action={<Badge>Same days last month</Badge>}>
+          {changed.length === 0 && (
+            <EmptyState title="Nothing moved">
+              Spending by category matches the same days last month.
+            </EmptyState>
+          )}
           <div className="comparison-list">
-            {d.categories.slice(0, 8).map((c) => (
+            {changed.map((c) => (
               <button
                 key={c.category}
                 onClick={() =>
@@ -605,17 +709,23 @@ export function Insights() {
                 <div>
                   <strong>{c.category}</strong>
                   <small>
-                    {money(c.previousCents)} → {money(c.amountCents)}
+                    {c.previousCents || c.amountCents
+                      ? `${money(c.previousCents)} → ${money(c.amountCents)}`
+                      : "Refunds only"}
                   </small>
                 </div>
-                <span
-                  className={
-                    c.differenceCents <= 0 ? "positive-text" : "warning-text"
-                  }
-                >
-                  {c.differenceCents > 0 ? "+" : ""}
-                  {money(c.differenceCents)}
-                </span>
+                {c.amountCents === 0 && c.netRefundCents > 0 ? (
+                  <NetRefund cents={c.netRefundCents} />
+                ) : (
+                  <span
+                    className={
+                      c.differenceCents <= 0 ? "positive-text" : "warning-text"
+                    }
+                  >
+                    {c.differenceCents > 0 ? "+" : ""}
+                    {money(c.differenceCents)}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -627,7 +737,16 @@ export function Insights() {
                 key={m.merchant}
                 onClick={() =>
                   navigate(
-                    "/transactions?search=" + encodeURIComponent(m.merchant),
+                    "/transactions?" +
+                      new URLSearchParams(
+                        // A merchant with a bank identity opens every name it goes by.
+                        m.merchantEntityId
+                          ? {
+                              merchantEntityId: m.merchantEntityId,
+                              merchant: m.merchant,
+                            }
+                          : { search: m.merchant },
+                      ),
                   )
                 }
               >
@@ -635,8 +754,14 @@ export function Insights() {
                 <div>
                   <strong>{m.merchant}</strong>
                   <small>
-                    {m.count} purchases · {money(m.averageCents)} average
+                    {countOf(m.count, "purchase")} · {money(m.averageCents)}{" "}
+                    average
                   </small>
+                  {alsoShownAs(m) && (
+                    <small className="also-shown" title={alsoShownAs(m)}>
+                      {alsoShownAs(m)}
+                    </small>
+                  )}
                 </div>
                 <strong>{money(m.amountCents)}</strong>
                 <ArrowUpRight size={16} />
@@ -686,16 +811,59 @@ export function Insights() {
               onClick={() =>
                 navigate(`/transactions?from=${day.date}&to=${day.date}`)
               }
+              // The cell may show a compact amount, so its name carries the full one.
+              aria-label={`${new Date(day.date + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })}: ${
+                !day.elapsed
+                  ? "still to come"
+                  : day.amountCents
+                    ? money(day.amountCents)
+                    : "no spend"
+              }${day.netRefundCents > 0 ? `, net refund ${money(day.netRefundCents)}` : ""}`}
+              title={
+                day.elapsed && (day.amountCents || day.netRefundCents > 0)
+                  ? [
+                      day.amountCents ? money(day.amountCents) : "",
+                      day.netRefundCents > 0
+                        ? `Net refund ${money(day.netRefundCents)}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : undefined
+              }
             >
               <span>{day.day}</span>
               <strong>
-                {day.elapsed
-                  ? day.amountCents
-                    ? money(day.amountCents)
-                    : "—"
-                  : ""}
+                {day.elapsed ? (
+                  day.amountCents ? (
+                    <>
+                      <span className="amount-full">
+                        {money(day.amountCents)}
+                      </span>
+                      <span className="amount-compact">
+                        {compactMoney(day.amountCents)}
+                      </span>
+                    </>
+                  ) : (
+                    "—"
+                  )
+                ) : (
+                  ""
+                )}
               </strong>
-              {day.elapsed && !day.amountCents && <small>No spend</small>}
+              {day.elapsed && day.netRefundCents > 0 ? (
+                // Refunds beyond the day's spending: money back, never negative spending.
+                <small className="net-refund">
+                  <span className="amount-full">
+                    Net refund {money(day.netRefundCents)}
+                  </span>
+                  <span className="amount-compact">
+                    +{compactMoney(day.netRefundCents)}
+                  </span>
+                </small>
+              ) : (
+                day.elapsed && !day.amountCents && <small>No spend</small>
+              )}
             </button>
           ))}
         </div>
@@ -727,10 +895,10 @@ export function Insights() {
               </button>
             ))
           ) : (
-            <Empty title="No unusual amounts detected">
+            <EmptyState title="No unusual amounts detected">
               We compare purchases with category medians and their normal
               variation.
-            </Empty>
+            </EmptyState>
           )}
         </Card>
         <Card title="Still fits this month">
@@ -741,7 +909,8 @@ export function Insights() {
                   <CategoryIcon category={r.category} />
                   <div>
                     <strong>
-                      Up to {r.count} {r.category.toLowerCase()} visits
+                      Up to {r.count} {r.category.toLowerCase()}{" "}
+                      {r.count === 1 ? "visit" : "visits"}
                     </strong>
                     <small>
                       Typical cost {money(r.typicalCents)} · {r.confidence}
@@ -764,37 +933,82 @@ export function Insights() {
               </details>
             ))
           ) : (
-            <Empty title="A plan grows with your history">
+            <EmptyState title="A plan grows with your history">
               Set a budget and import previous months for grounded
               recommendations.
-            </Empty>
+            </EmptyState>
           )}
         </Card>
       </div>
       <Card title="The rhythm of your week">
-        <div className="weekday-bars">
-          {d.heatmap.map((h) => (
-            <div key={h.weekday}>
-              <span>
-                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][h.weekday]}
-              </span>
-              <Progress
-                value={h.amountCents}
-                max={Math.max(...d.heatmap.map((x) => x.amountCents), 1)}
-                limit={false}
-              />
-              <strong>{money(h.amountCents)}</strong>
-            </div>
-          ))}
-        </div>
+        <WeekdayBars heatmap={d.heatmap} />
+        {/* The bars count each day's purchases; refunds are left out, so they can add up to
+            more than the month's spending. */}
+        <p className="help-text">Purchases before refunds.</p>
       </Card>
     </>
   );
 }
+/** The other names the bank uses for a merchant, as "also shown as AMZN Mktp US, Amazon.com"; empty when there are none. */
+function alsoShownAs(m: { merchant: string; names?: string[] }) {
+  const others = (m.names ?? []).filter(
+    (n) => n.toLowerCase() !== m.merchant.toLowerCase(),
+  );
+  return others.length ? "also shown as " + others.join(", ") : "";
+}
+const weekdayNames = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+/**
+ * Spending by weekday as bars scaled to the busiest day. Each bar is named by its day, amount
+ * and share of the week's spending; narrow screens show the compact amount ($427).
+ */
+function WeekdayBars({
+  heatmap,
+}: {
+  heatmap: { weekday: number; amountCents: number }[];
+}) {
+  const busiest = Math.max(...heatmap.map((h) => h.amountCents), 1),
+    total = sum(heatmap.map((h) => Math.max(h.amountCents, 0)));
+  return (
+    <div className="weekday-bars">
+      {heatmap.map((h) => {
+        const name = weekdayNames[h.weekday],
+          share = total
+            ? Math.round((Math.max(h.amountCents, 0) / total) * 100)
+            : 0;
+        return (
+          <div key={h.weekday} title={`${name}: ${money(h.amountCents)}`}>
+            <span>{name.slice(0, 3)}</span>
+            <Progress
+              value={h.amountCents}
+              max={busiest}
+              limit={false}
+              label={`${name}: ${money(h.amountCents)}, ${share}% of spending`}
+            />
+            <strong>
+              <span className="amount-full">{money(h.amountCents)}</span>
+              <span className="amount-compact" aria-hidden="true">
+                {h.amountCents ? compactMoney(h.amountCents) : "$0"}
+              </span>
+            </strong>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 export function Recurring() {
   const a = useAnalytics();
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const d = a.data,
     monthly = sum(
@@ -816,18 +1030,18 @@ export function Recurring() {
       <div className="metrics-grid three">
         <Metric
           featured
-          label="MONTHLY RECURRING"
+          label="Monthly recurring"
           value={money(monthly)}
           detail="Normalized personal cost"
           icon={Repeat}
         />
         <Metric
-          label="ANNUALIZED COST"
+          label="Annualized cost"
           value={money(monthly * 12)}
           detail="At the current recurring amounts"
         />
         <Metric
-          label="STILL EXPECTED THIS MONTH"
+          label="Still expected this month"
           value={money(d.obligationsCents)}
           detail={`${d.upcoming.length} upcoming payments`}
           icon={CalendarDays}
@@ -873,10 +1087,10 @@ export function Recurring() {
             ))}
           </div>
         ) : (
-          <Empty title="Patterns need a little history">
+          <EmptyState title="Patterns need a little history">
             Import previous months or mark known bills as recurring in their
             transaction details.
-          </Empty>
+          </EmptyState>
         )}
       </Card>
       <div className="notice">
@@ -896,8 +1110,9 @@ export function Reports() {
     () => send("/snapshots", { month }),
     "Month finalized",
   );
+  if (a.error)
+    return <ErrorState error={a.error} retry={() => void a.refetch()} />;
   if (a.isLoading) return <Loading />;
-  if (a.error) return <ErrorState error={a.error} />;
   if (!a.data) return null;
   const d = a.data;
   return (
@@ -922,17 +1137,21 @@ export function Reports() {
       <div className="metrics-grid">
         <Metric
           featured
-          label="MY ACTUAL SPENDING"
+          label="My actual spending"
           value={money(d.personalCents)}
           detail="After shared expenses and refunds"
         />
         <Metric
-          label="GROSS STATEMENT SPEND"
+          label="Statement spend, net of refunds"
           value={money(d.grossCents)}
-          detail="Posted spending net of refunds"
+          detail={
+            // Each label stays on one line with its amount.
+            `Gross purchases\u00a0${money(d.grossPurchasesCents)} · Refunds\u00a0${money(d.grossRefundCents)}`
+          }
+          note={<NetRefund cents={d.grossNetRefundCents} />}
         />
         <Metric
-          label="BUDGET OUTCOME"
+          label="Budget outcome"
           // Without a budget there is nothing to come out ahead or behind of: show what was spent.
           value={
             d.budgetCents ? money(d.remainingCents) : money(d.personalCents)
@@ -940,25 +1159,33 @@ export function Reports() {
           detail={d.budgetCents ? d.budgetState : "Spent · No budget set"}
         />
         <Metric
-          label="NO-SPEND DAYS"
+          label="No-spend days"
           value={String(d.noSpendDays)}
-          detail={`${d.elapsed} days in this report`}
+          detail={`${countOf(d.elapsed, "day")} in this report`}
         />
       </div>
       <div className="two-columns">
         <Card title="Where the month went">
           <div className="report-table">
-            {d.categories.map((c) => (
-              <div key={c.category}>
-                <span>{c.category}</span>
-                <strong>{money(c.amountCents)}</strong>
-                <small>
-                  {c.changeBps === null
-                    ? "Not enough history to compare"
-                    : `${(c.changeBps / 100).toFixed(1)}% vs previous`}
-                </small>
-              </div>
-            ))}
+            {d.categories
+              // A category with nothing either period has nothing to report, unless its refunds
+              // exceeded its spending (the same rule as "What changed").
+              .filter(
+                (c) =>
+                  c.amountCents !== 0 ||
+                  c.previousCents !== 0 ||
+                  c.netRefundCents > 0,
+              )
+              .map((c) => (
+                <div key={c.category}>
+                  <span>{c.category}</span>
+                  <strong>{money(c.amountCents)}</strong>
+                  <NetRefund cents={c.netRefundCents} />
+                  <small>
+                    {comparedWithLastMonth(c.changeBps, c.previousCents)}
+                  </small>
+                </div>
+              ))}
           </div>
         </Card>
         <Card title="Week by week">
@@ -969,17 +1196,25 @@ export function Reports() {
                 <XAxis
                   dataKey="week"
                   tickFormatter={(v) => v.slice(5)}
-                  tick={{ fill: "var(--muted)", fontSize: 11 }}
+                  tick={chartTick}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
                   tickFormatter={(v) => axisMoney(v)}
-                  tick={{ fill: "var(--muted)", fontSize: 11 }}
+                  tick={chartTick}
                   axisLine={false}
                   tickLine={false}
                 />
-                <Tooltip formatter={(v) => money(Number(v))} />
+                <Tooltip
+                  cursor={{ fill: "var(--surface-soft)" }}
+                  content={(props) => (
+                    <MoneyBarTooltip
+                      {...props}
+                      formatLabel={(w) => "Week of " + w.slice(5)}
+                    />
+                  )}
+                />
                 <Bar
                   dataKey="amountCents"
                   name="Personal spend"
@@ -1022,14 +1257,14 @@ export function Reports() {
               <CartesianGrid vertical={false} stroke="var(--line)" />
               <XAxis
                 dataKey="month"
-                tick={{ fill: "var(--muted)", fontSize: 11 }}
+                tick={chartTick}
                 tickFormatter={(v) => v.slice(5)}
               />
-              <YAxis
-                tickFormatter={(v) => axisMoney(v)}
-                tick={{ fill: "var(--muted)", fontSize: 11 }}
+              <YAxis tickFormatter={(v) => axisMoney(v)} tick={chartTick} />
+              <Tooltip
+                cursor={{ fill: "var(--surface-soft)" }}
+                content={(props) => <MoneyBarTooltip {...props} />}
               />
-              <Tooltip formatter={(v) => money(Number(v))} />
               <Bar
                 dataKey="amountCents"
                 name="Personal spending"
@@ -1069,10 +1304,7 @@ export function Reports() {
           </div>
           <button
             className="button no-print"
-            disabled={
-              finalize.isPending ||
-              month >= new Date().toISOString().slice(0, 7)
-            }
+            disabled={finalize.isPending || month >= localToday().slice(0, 7)}
             onClick={() => finalize.mutate()}
           >
             <Check size={16} />
@@ -1146,6 +1378,9 @@ export function Shared() {
         .filter((p) => !p.settled && p.direction === "i_owe")
         .map((p) => p.amountCents) ?? [],
     );
+  if (data.error)
+    return <ErrorState error={data.error} retry={() => void data.refetch()} />;
+  if (data.isPending) return <Loading />;
   return (
     <>
       <PageTitle
@@ -1162,17 +1397,17 @@ export function Shared() {
       <div className="metrics-grid three">
         <Metric
           featured
-          label="OWED TO YOU"
+          label="Owed to you"
           value={money(owed)}
           detail="Outstanding participant shares"
         />
         <Metric
-          label="YOU OWE"
+          label="You owe"
           value={money(owe)}
           detail="Outstanding amounts to settle"
         />
         <Metric
-          label="SETTLED"
+          label="Settled"
           value={money(
             sum(
               data.data?.participants
@@ -1221,9 +1456,9 @@ export function Shared() {
             </div>
           ))
         ) : (
-          <Empty title="Money feels better when it’s clear">
+          <EmptyState title="Money feels better when it’s clear">
             Add your roommate, partner, or a friend to track shared expenses.
-          </Empty>
+          </EmptyState>
         )}
       </Card>
       <Modal open={adding} onClose={() => setAdding(false)} title="Add someone">

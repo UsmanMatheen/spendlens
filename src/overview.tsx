@@ -30,24 +30,21 @@ import {
   PageTitle,
   Loading,
   ErrorState,
-  Empty,
+  EmptyState,
+  QueryState,
   CategoryIcon,
   Badge,
   useApp,
   axisMoney,
+  chartColors,
+  chartTick,
+  moneyTicks,
+  NetRefund,
+  comparedWithLastMonth,
 } from "./components";
 import { money } from "../shared/money";
 import type { Analytics } from "../shared/analytics";
 import { TransactionList } from "./transaction-list";
-export const chartColors = [
-  "#315d4e",
-  "#759885",
-  "#b7c9a7",
-  "#daa97c",
-  "#bab2cd",
-  "#8daeb7",
-  "#d2c799",
-];
 export function useAnalytics() {
   const { month, account, includePending } = useApp();
   return useData<
@@ -69,12 +66,32 @@ export default function Overview() {
       `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()}`,
     ),
   );
+  if (query.error)
+    return (
+      <ErrorState error={query.error} retry={() => void query.refetch()} />
+    );
   if (query.isLoading) return <Loading />;
-  if (query.error) return <ErrorState error={query.error} />;
   if (!query.data) return null;
   const a = query.data,
     positive = a.categories.filter((c) => c.amountCents > 0),
-    pieTotal = positive.reduce((s, c) => s + c.amountCents, 0);
+    // Categories whose refunds exceeded their purchases: $0 spent, money back.
+    refunded = a.categories.filter(
+      (c) => c.amountCents === 0 && c.netRefundCents > 0,
+    ),
+    pieTotal = positive.reduce((s, c) => s + c.amountCents, 0),
+    // Refunds early in a month can push the running total below zero. The chart is a picture of
+    // spend, so its lines stop at $0; the tooltip still shows the real running total.
+    trend = a.cumulative.map((d) => ({
+      ...d,
+      currentShown: d.current === null ? null : Math.max(0, d.current),
+      previousShown: d.previous === null ? null : Math.max(0, d.previous),
+    })),
+    yTicks = moneyTicks(
+      Math.max(
+        0,
+        ...trend.flatMap((d) => [d.currentShown ?? 0, d.previousShown ?? 0]),
+      ),
+    );
   return (
     <>
       <PageTitle
@@ -96,17 +113,18 @@ export default function Overview() {
       <div className="metrics-grid">
         <Metric
           featured
-          label="MY ACTUAL SPEND"
+          label="My actual spend"
           value={money(a.personalCents)}
           change={a.changeBps}
           detail={
             a.changeBps === null
-              ? "Not enough history to compare"
+              ? comparedWithLastMonth(null, a.previousCents)
               : "vs. last month, same period"
           }
+          note={<NetRefund cents={a.netRefundCents} />}
         />
         <Metric
-          label="BUDGET REMAINING"
+          label="Budget remaining"
           value={a.budgetCents ? money(a.remainingCents) : "Set your budget"}
           detail={
             a.budgetCents
@@ -116,21 +134,21 @@ export default function Overview() {
           icon={Wallet}
         />
         <Metric
-          label="PROJECTED MONTH END"
+          label="Projected month end"
           value={money(a.projectionLowCents)}
-          detail={`to ${money(a.projectionHighCents)} · ${a.forecastConfidence.toLowerCase()} confidence`}
+          detail={`Up to ${money(a.projectionHighCents)} · ${a.forecastConfidence.toLowerCase()} confidence`}
           icon={TrendingUp}
         />
         <Metric
-          label="DAYS TO MAKE COUNT"
-          value={String(a.daysRemaining).padStart(2, "0")}
+          label="Days left this month"
+          value={String(a.daysRemaining)}
           detail={`${money(a.obligationsCents)} in expected bills`}
           icon={CalendarDays}
         />
       </div>
       {!bootstrap.accounts.length ? (
         <Card>
-          <Empty
+          <EmptyState
             title="Your picture starts with an account"
             action={
               <Link className="button" to="/accounts">
@@ -140,7 +158,7 @@ export default function Overview() {
           >
             Connect through Plaid, add a cash account, or import a statement to
             start seeing your spending.
-          </Empty>
+          </EmptyState>
         </Card>
       ) : (
         <>
@@ -157,14 +175,9 @@ export default function Overview() {
                   This month
                 </span>
                 <span>
-                  <i style={{ background: "#b8bdb8" }} />
+                  <i style={{ background: "var(--chart-compare)" }} />
                   Last month, same days
                 </span>
-                <strong>
-                  {a.changeBps !== null
-                    ? `${Math.abs(a.changeBps / 100).toFixed(1)}% ${a.changeBps <= 0 ? "less" : "more"} spent`
-                    : "Not enough history to compare"}
-                </strong>
               </div>
               <div
                 className="trend-chart"
@@ -173,9 +186,9 @@ export default function Overview() {
               >
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
-                    data={a.cumulative}
+                    data={trend}
                     // Room on the right so the last day label ("Dec 31") is not cut off.
-                    margin={{ top: 15, right: 24, left: -14, bottom: 0 }}
+                    margin={{ top: 15, right: 24, left: 0, bottom: 0 }}
                   >
                     <defs>
                       <linearGradient
@@ -187,12 +200,12 @@ export default function Overview() {
                       >
                         <stop
                           offset="0%"
-                          stopColor="#668b76"
+                          stopColor="var(--chart-fill)"
                           stopOpacity={0.25}
                         />
                         <stop
                           offset="100%"
-                          stopColor="#668b76"
+                          stopColor="var(--chart-fill)"
                           stopOpacity={0}
                         />
                       </linearGradient>
@@ -206,7 +219,7 @@ export default function Overview() {
                       dataKey="day"
                       tickLine={false}
                       axisLine={false}
-                      tick={{ fill: "var(--muted)", fontSize: 11 }}
+                      tick={chartTick}
                       interval={5}
                       tickFormatter={(v) =>
                         `${new Date(month + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "short" })} ${v}`
@@ -215,11 +228,26 @@ export default function Overview() {
                     <YAxis
                       tickLine={false}
                       axisLine={false}
-                      tick={{ fill: "var(--muted)", fontSize: 11 }}
+                      tick={chartTick}
                       tickFormatter={(v) => axisMoney(Number(v))}
+                      // Whole-dollar ticks from $0 to at least $100, even before any spending.
+                      ticks={yTicks}
+                      domain={[0, yTicks[yTicks.length - 1]]}
+                      interval={0}
+                      // As wide as the longest label ($2,000), so it is never cut off.
+                      width={
+                        axisMoney(yTicks[yTicks.length - 1]).length * 7 + 12
+                      }
                     />
                     <Tooltip
-                      formatter={(value) => money(Number(value))}
+                      formatter={(value, _name, item) => {
+                        const raw = (item.payload as (typeof trend)[number])[
+                          item.dataKey === "previousShown"
+                            ? "previous"
+                            : "current"
+                        ];
+                        return money(Number(raw ?? value));
+                      }}
                       labelFormatter={(day) => `Day ${day}`}
                       contentStyle={{
                         background: "var(--surface)",
@@ -230,17 +258,17 @@ export default function Overview() {
                     />
                     <Area
                       type="monotone"
-                      dataKey="previous"
+                      dataKey="previousShown"
                       name="Previous period"
                       isAnimationActive={false}
-                      stroke="#a9b2a8"
+                      stroke="var(--chart-compare)"
                       strokeDasharray="5 5"
                       strokeWidth={2}
                       fill="transparent"
                     />
                     <Area
                       type="monotone"
-                      dataKey="current"
+                      dataKey="currentShown"
                       name="My spend"
                       isAnimationActive={false}
                       stroke={chartColors[0]}
@@ -309,7 +337,7 @@ export default function Overview() {
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="donut-center">
-                  <small>MY SPENDING</small>
+                  <small>My spending</small>
                   <strong>{money(a.personalCents)}</strong>
                 </div>
               </div>
@@ -337,6 +365,24 @@ export default function Overview() {
                     </small>
                   </button>
                 ))}
+                {refunded.map((c) => (
+                  <button
+                    key={c.category}
+                    aria-label={`${c.category}: net refund ${money(c.netRefundCents)}`}
+                    onClick={() =>
+                      navigate(
+                        "/transactions?category=" +
+                          encodeURIComponent(c.category),
+                      )
+                    }
+                  >
+                    <span>
+                      <i style={{ background: "var(--line)" }} />
+                      {c.category}
+                    </span>
+                    <NetRefund cents={c.netRefundCents} />
+                  </button>
+                ))}
               </div>
             </Card>
           </div>
@@ -349,9 +395,11 @@ export default function Overview() {
                 <h2>Still fits this month</h2>
                 <p>A few possibilities, grounded in your usual spending.</p>
               </div>
-              <Badge tone="green">
-                {money(a.discretionaryCents)} after reserves
-              </Badge>
+              {a.budgetCents > 0 && (
+                <Badge tone="green">
+                  {money(a.discretionaryCents)} after reserves
+                </Badge>
+              )}
             </div>
             {a.recommendations.length ? (
               <div className="recommendation-grid">
@@ -369,10 +417,7 @@ export default function Overview() {
                           : `Room for up to ${r.count}`}{" "}
                         {r.category.toLowerCase()}
                       </h3>
-                      <p>
-                        Typically {money(r.typicalCents)} · Based on your
-                        history
-                      </p>
+                      <p>Typically {money(r.typicalCents)}</p>
                     </div>
                     <ArrowUpRight size={19} />
                   </button>
@@ -400,38 +445,74 @@ export default function Overview() {
                 </Link>
               }
             >
-              {recent.data?.rows.length ? (
-                <TransactionList rows={recent.data.rows} compact />
-              ) : (
-                <Empty title="No transactions this month">
-                  Choose another month or add an expense.
-                </Empty>
-              )}
+              <QueryState
+                query={recent}
+                errorTitle="We couldn’t load recent activity"
+              >
+                {(page) =>
+                  page.rows.length ? (
+                    <TransactionList rows={page.rows} compact />
+                  ) : (
+                    <EmptyState title="No transactions this month">
+                      Choose another month or add an expense.
+                    </EmptyState>
+                  )
+                }
+              </QueryState>
             </Card>
             <Card title="A plan with breathing room" className="budget-summary">
-              <div className="budget-status">
-                <span>Monthly budget</span>
-                <Badge
-                  tone={
-                    a.budgetState === "On track"
-                      ? "green"
-                      : a.budgetState === "Over budget"
-                        ? "red"
-                        : "amber"
-                  }
-                >
-                  {a.budgetState}
-                </Badge>
-              </div>
-              <div className="budget-large">
-                {money(a.personalCents)}
-                <span> / {money(a.budgetCents)}</span>
-              </div>
-              <Progress value={a.personalCents} max={a.budgetCents} />
+              {a.budgetCents > 0 ? (
+                <>
+                  <div className="budget-status">
+                    <span>Monthly budget</span>
+                    <Badge
+                      tone={
+                        a.budgetState === "On track"
+                          ? "green"
+                          : a.budgetState === "Over budget"
+                            ? "red"
+                            : "amber"
+                      }
+                    >
+                      {a.budgetState}
+                    </Badge>
+                  </div>
+                  <div className="budget-large">
+                    {money(a.personalCents)}
+                    <span> / {money(a.budgetCents)}</span>
+                  </div>
+                  <Progress value={a.personalCents} max={a.budgetCents} />
+                </>
+              ) : (
+                <>
+                  <div className="budget-status">
+                    <span>Monthly budget</span>
+                  </div>
+                  <div className="budget-large">Set your budget</div>
+                  <p className="help-text">
+                    {money(a.personalCents)} spent so far. A plan shows how much
+                    room is left.
+                  </p>
+                </>
+              )}
               <div className="budget-facts">
                 <span>
-                  Gross statement spend<strong>{money(a.grossCents)}</strong>
+                  Gross purchases<strong>{money(a.grossPurchasesCents)}</strong>
                 </span>
+                <span>
+                  Refunds<strong>{money(a.grossRefundCents)}</strong>
+                </span>
+                <span>
+                  Statement spend, net of refunds
+                  <strong>{money(a.grossCents)}</strong>
+                </span>
+                {a.grossNetRefundCents > 0 && (
+                  // Refunds beyond a category's purchases are not netted into it, so the
+                  // excess is listed to make the rows above add up.
+                  <span className="net-refund">
+                    Net refund<strong>{money(a.grossNetRefundCents)}</strong>
+                  </span>
+                )}
                 <span>
                   Pending activity<strong>{money(a.pendingCents)}</strong>
                 </span>
@@ -444,7 +525,10 @@ export default function Overview() {
                 </span>
               </div>
               <Link className="button secondary full" to="/budgets">
-                Give your budget a look <ArrowUpRight size={15} />
+                {a.budgetCents > 0
+                  ? "Give your budget a look"
+                  : "Create a budget"}{" "}
+                <ArrowUpRight size={15} />
               </Link>
             </Card>
           </div>

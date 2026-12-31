@@ -38,6 +38,38 @@ export const total = (
   personal = true,
   includePending = false,
 ) => sum(ts.map((t) => spend(t, personal, includePending)));
+/**
+ * Spending for a set of rows, floored at zero per category. A category whose refunds exceed
+ * its purchases spent nothing: the excess is `netRefundCents`, never negative spending.
+ * `spentCents` is the sum of the floored categories, and `spentCents - netRefundCents` is the
+ * raw net (`total`), so periods still add up. Every figure shown as spending uses this.
+ */
+export function spending(
+  ts: Transaction[],
+  personal = true,
+  includePending = false,
+) {
+  const net = new Map<string, number[]>();
+  for (const t of ts) {
+    const amount = spend(t, personal, includePending);
+    if (amount) net.set(t.category, [...(net.get(t.category) ?? []), amount]);
+  }
+  const byCategory = new Map<string, number>(),
+    spent: number[] = [],
+    refunded: number[] = [];
+  for (const [category, amounts] of net) {
+    const value = sum(amounts);
+    byCategory.set(category, Math.max(0, value));
+    (value > 0 ? spent : refunded).push(Math.abs(value));
+  }
+  return { spentCents: sum(spent), netRefundCents: sum(refunded), byCategory };
+}
+/** Floored spending (`spending(...).spentCents`). */
+export const spent = (
+  ts: Transaction[],
+  personal = true,
+  includePending = false,
+) => spending(ts, personal, includePending).spentCents;
 export function normalizeMerchant(description: string): string {
   const d = description.replace(/\b\d{12,19}\b/g, "[redacted]").trim();
   const aliases: [RegExp, string][] = [
@@ -197,11 +229,44 @@ export function reconcileEdit(
     return {
       error: `This transaction is money coming in, so its type can't be ${label}. Choose refund for money back from a purchase, income, or a transfer.`,
     };
-  if (!fits(category, type))
-    return {
-      error: `${category} doesn't go with the type ${label}. Income goes with income or rewards, Transfers with transfers or card payments, and every other category with spending, refunds or reimbursements.`,
-    };
+  if (!fits(category, type)) return mismatch(category, type);
   return { type, category };
+}
+const mismatch = (category: string, type: TxType) => ({
+  error: `${category} doesn't go with the type ${type.replace(/_/g, " ")}. Income goes with income or rewards, Transfers with transfers or card payments, and every other category with spending, refunds or reimbursements.`,
+});
+/**
+ * The same rules as `reconcileEdit`, for a transaction you add by hand. The starting point is
+ * what a row of that direction is without a choice: an expense going out, income coming in.
+ * - A type you choose is checked against the direction (no refund going out, no expense
+ *   coming in), with the same refusals as an edit.
+ * - A category alone moves the type as an edit does (Income, Transfers) or is refused (a
+ *   spending category on money coming in needs the type Refund).
+ * - A type and a category chosen together must agree; neither silently moves the other.
+ * Returns the type and category to save as your choice; undefined leaves it to `classify`.
+ */
+export function reconcileCreate(
+  direction: "debit" | "credit",
+  choice: { type?: TxType; category?: string },
+): { type?: TxType; category?: string } | { error: string } {
+  const base: TxType = direction === "credit" ? "income" : "expense";
+  if (choice.type === undefined) {
+    if (choice.category === undefined) return {};
+    // An empty stored category makes any category a change, judged against the base type.
+    return reconcileEdit(
+      { direction, type: base, category: "" },
+      { category: choice.category },
+    );
+  }
+  const typed = reconcileEdit(
+    { direction, type: base, category: typeCategory(base) ?? "Other" },
+    { type: choice.type },
+  );
+  if ("error" in typed) return typed;
+  if (choice.category === undefined) return { type: typed.type };
+  if (choice.category !== "Other" && !ruleFits(choice.category, typed.type))
+    return mismatch(choice.category, typed.type);
+  return { type: typed.type, category: choice.category };
 }
 // Paying a card balance, in the wording banks and card issuers use on statements. An autopay
 // or e-pay alone is not enough (utilities, phone and insurance bills use the same words), so
@@ -226,6 +291,107 @@ export function isCardPayment(description: string): boolean {
     (cardIssuers.test(description) && payWords.test(description))
   );
 }
+/** The rule key for a merchant name: the normalized name `classify` compares rules against. */
+export const rulePattern = (merchant: string) =>
+  normalizeMerchant(merchant).toLowerCase();
+type RuleKey = Pick<Rule, "pattern" | "merchantEntityId">;
+/**
+ * The active rule that speaks for a row: one learned for its Plaid merchant identity first (so
+ * "AMZN Mktp US*2K4" and "Amazon.com" share it), then one for its merchant name. Rows without an
+ * identity (imports, hand-added, older bank rows) match by name only. Whether the rule may file
+ * the row is still `ruleFits`.
+ */
+export function findRule<R extends RuleKey & { active: boolean }>(
+  rules: R[],
+  row: { merchantEntityId?: string | null; pattern: string },
+): R | undefined {
+  return (
+    (row.merchantEntityId
+      ? rules.find(
+          (r) => r.active && r.merchantEntityId === row.merchantEntityId,
+        )
+      : undefined) ?? rules.find((r) => r.active && r.pattern === row.pattern)
+  );
+}
+export interface LearnedRule {
+  /** The existing rule to update; undefined means insert a new one. */
+  id?: string;
+  pattern: string;
+  merchant: string;
+  category: string;
+  merchantEntityId: string | null;
+}
+/**
+ * What "remember this" saves, without ever making two rules for one merchant:
+ * - the rule already learned for the row's merchant identity is updated (its pattern is kept);
+ * - else the rule with the same name is updated, and gains the identity if it had none;
+ * - else a new rule is made, with the identity when the row has one.
+ */
+export function learnRule(
+  rules: (RuleKey & { id: string })[],
+  learned: {
+    pattern: string;
+    merchant: string;
+    category: string;
+    merchantEntityId?: string | null;
+  },
+): LearnedRule {
+  const entity = learned.merchantEntityId || null,
+    byEntity = entity
+      ? rules.find((r) => r.merchantEntityId === entity)
+      : undefined;
+  if (byEntity)
+    return {
+      ...learned,
+      id: byEntity.id,
+      pattern: byEntity.pattern,
+      merchantEntityId: entity,
+    };
+  const byPattern = rules.find((r) => r.pattern === learned.pattern);
+  return {
+    ...learned,
+    id: byPattern?.id,
+    merchantEntityId: byPattern?.merchantEntityId || entity,
+  };
+}
+/**
+ * Past rows a learned rule would refile: the ones it would speak for under `findRule` once saved
+ * (its identity or its name, unless another rule owns the row's identity), not removed, not your
+ * own choice, on the rule's side of the line (`ruleFits`), and not already filed by a rule under
+ * that category. Preview and apply-to-past both use this, so their counts agree.
+ */
+export function ruleTargets(
+  rules: (RuleKey & { id: string; active: boolean })[],
+  learned: LearnedRule,
+  rows: {
+    id: string;
+    merchant: string;
+    merchantEntityId: string | null;
+    category: string;
+    classificationSource: string;
+    type: Transaction["type"];
+    removed: boolean;
+  }[],
+): string[] {
+  const id = learned.id ?? "(new rule)",
+    rule = { ...learned, id, active: true },
+    after = learned.id
+      ? rules.map((r) => (r.id === id ? rule : r))
+      : [...rules, rule];
+  return rows
+    .filter(
+      (t) =>
+        !t.removed &&
+        t.classificationSource !== "user" &&
+        findRule(after, {
+          merchantEntityId: t.merchantEntityId,
+          pattern: rulePattern(t.merchant),
+        })?.id === id &&
+        ruleFits(learned.category, t.type) &&
+        (t.category !== learned.category || t.classificationSource !== "rule"),
+    )
+    .map((t) => t.id);
+}
 export function classify(input: TransactionInput, rules: Rule[] = []) {
   const merchant = normalizeMerchant(input.merchant ?? input.description),
     d = input.description;
@@ -243,9 +409,10 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
       type = "fee";
     else type = input.direction === "credit" ? "income" : "expense";
   }
-  const rule = rules.find(
-    (r) => r.active && r.pattern === merchant.toLowerCase(),
-  );
+  const rule = findRule(rules, {
+    merchantEntityId: input.merchantEntityId,
+    pattern: merchant.toLowerCase(),
+  });
   // Category path, most trusted first (documented in AI_PIPELINE.md):
   // 1 your choice, 2 your learned rule (only on its side of the line, see `ruleFits`), 3 the
   // type's own category (Income, Transfers, Fees & Interest), 4 a confident bank category (a keyword in the same family refines it),
@@ -296,6 +463,36 @@ export function classify(input: TransactionInput, rules: Rule[] = []) {
         : null,
   };
 }
+/**
+ * `classify` plus the refund step, for every path that files a new row (import preview, import
+ * commit, bank sync, adding by hand), so they agree. A credit on a card account is a refund,
+ * not income: classify again as a refund so the category follows its merchant instead of Income.
+ * Only applies when no type was given.
+ */
+export function classifyOnAccount(
+  input: TransactionInput,
+  rules: Rule[],
+  accountType: string,
+) {
+  const result = classify(input, rules);
+  if (
+    !input.type &&
+    input.direction === "credit" &&
+    accountType === "credit" &&
+    result.type === "income"
+  )
+    return classify({ ...input, type: "refund" }, rules);
+  return result;
+}
+/**
+ * Whether a new refund with no matching purchase still needs you: only when nothing gave it a
+ * category (not you, a rule, the merchant or the bank). A refund you filed yourself, or one the
+ * refund step filed under its merchant's category, is not queued for review.
+ */
+export const refundNeedsReview = (c: {
+  category: string;
+  classificationSource: string;
+}) => c.classificationSource !== "user" && c.category === "Other";
 export function duplicateCandidate(
   input: TransactionInput,
   existing: Transaction[],

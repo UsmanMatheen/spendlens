@@ -16,9 +16,10 @@ import {
   ingestionContext,
   flushIngestion,
 } from "./store";
+import { todayFor } from "../shared/analytics";
 import { transactionInput, sourceSchema } from "../shared/types";
 import {
-  classify,
+  classifyOnAccount,
   duplicateCandidate,
   normalizeMerchant,
 } from "../shared/ledger";
@@ -94,6 +95,7 @@ export function registerImports(app: App) {
           accountId: data.accountId,
           sourceType: data.sourceType,
           sourceId: undefined,
+          merchantEntityId: undefined,
         }),
       ),
       dates = rows.map((r) => r.date).sort(),
@@ -117,14 +119,7 @@ export function registerImports(app: App) {
     // The category commit would give, without AI. Kept apart from `category`, which means the
     // user's own choice: rows sent back to commit must not pin a prediction as a user decision.
     const predict = (row: (typeof rows)[number]) => {
-      let result = classify(row, rules);
-      if (
-        !row.type &&
-        row.direction === "credit" &&
-        account.type === "credit" &&
-        result.type === "income"
-      )
-        result = classify({ ...row, type: "refund" }, rules);
+      const result = classifyOnAccount(row, rules, account.type);
       return {
         category: result.category,
         classificationSource: result.classificationSource,
@@ -394,7 +389,9 @@ export function registerImports(app: App) {
         .int()
         .min(2000)
         .max(2100)
-        .parse(form.get("year") ?? new Date().getFullYear());
+        .parse(
+          form.get("year") ?? todayFor(c.req.header("X-Timezone")).slice(0, 4),
+        );
     await ownAccount(db, uid, accountId);
     if (!(file instanceof File) || file.size > 8 * 1024 * 1024)
       throw new HTTPException(400, {

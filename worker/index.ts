@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { bodyLimit } from "hono/body-limit";
-import { and, eq, desc, gte, lte, or, sql, inArray } from "drizzle-orm";
+import { and, eq, desc, gte, lte, or, sql, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Env } from "./env";
 import { auth } from "./auth";
@@ -38,8 +38,14 @@ import {
   spendingCategories,
   spendingCategorySchema,
 } from "../shared/types";
-import { analyze, shiftMonth, iso, monthDays } from "../shared/analytics";
-import { reconcileEdit } from "../shared/ledger";
+import {
+  analyze,
+  shiftMonth,
+  iso,
+  monthDays,
+  todayFor,
+} from "../shared/analytics";
+import { learnRule, reconcileCreate, reconcileEdit } from "../shared/ledger";
 import { personalShare, cents, sum } from "../shared/money";
 import { sha256 } from "../shared/imports";
 import { PlaidProvider, ProviderError, connectItem, syncItem } from "./plaid";
@@ -265,9 +271,8 @@ app.get("/api/bootstrap", async (c) => {
   });
 });
 app.get("/api/analytics", async (c) => {
-  const month = monthSchema.parse(
-      c.req.query("month") ?? iso(new Date()).slice(0, 7),
-    ),
+  const today = todayFor(c.req.header("X-Timezone")),
+    month = monthSchema.parse(c.req.query("month") ?? today.slice(0, 7)),
     accountId = c.req.query("account"),
     db = database(c.env.DB),
     uid = c.get("userId");
@@ -293,7 +298,7 @@ app.get("/api/analytics", async (c) => {
       rows,
       budgets,
       month,
-      iso(new Date()),
+      today,
       prefs?.weekStart,
       prefs?.excludeFixedNoSpend,
       c.req.query("pending") === "true",
@@ -325,6 +330,17 @@ app.get("/api/transactions", async (c) => {
     q.category ? eq(s.transactions.category, q.category) : undefined,
     q.account ? eq(s.transactions.accountId, q.account) : undefined,
     q.review === "true" ? eq(s.transactions.review, true) : undefined,
+    // One merchant across its names (merchantGroups): rows with this Plaid identity, plus rows
+    // without one whose name, case ignored, belongs to this identity and no other.
+    q.merchantEntityId
+      ? or(
+          eq(s.transactions.merchantEntityId, q.merchantEntityId.slice(0, 200)),
+          and(
+            isNull(s.transactions.merchantEntityId),
+            sql`lower(${s.transactions.merchant}) in (select lower(merchant) from transactions where user_id = ${uid} and merchant_entity_id is not null group by lower(merchant) having count(distinct merchant_entity_id) = 1 and max(merchant_entity_id) = ${q.merchantEntityId.slice(0, 200)})`,
+          ),
+        )
+      : undefined,
     q.search
       ? or(
           sql`instr(lower(${s.transactions.merchant}),${q.search.toLowerCase().slice(0, 200)})>0`,
@@ -375,6 +391,15 @@ app.post("/api/transactions", async (c) => {
     sourceId: undefined,
     confidence: 1,
   });
+  // The same category and type rules as an edit, with the same refusals (reconcileCreate).
+  const coherent = reconcileCreate(input.direction, {
+    type: input.type,
+    category: input.category,
+  });
+  if ("error" in coherent)
+    throw new HTTPException(400, { message: coherent.error });
+  input.type = coherent.type;
+  input.category = coherent.category as typeof input.category;
   const result = await ingest(database(c.env.DB), c.get("userId"), input);
   return c.json(result, 201);
 });
@@ -552,17 +577,30 @@ async function editTransaction(
   let appliedToPast: number | undefined;
   if (learn) {
     const merchant = value.merchant ?? old.merchant,
-      category = coherent.category,
-      pattern = rulePattern(merchant);
-    await db
-      .insert(s.rules)
-      .values({ id: newId(), userId: uid, pattern, merchant, category })
-      .onConflictDoUpdate({
-        target: [s.rules.userId, s.rules.pattern],
-        set: { merchant, category, active: true },
-      });
+      // One rule per merchant: the row's Plaid identity, else its name (learnRule).
+      learned = learnRule(
+        await db.select().from(s.rules).where(eq(s.rules.userId, uid)),
+        {
+          pattern: rulePattern(merchant),
+          merchant,
+          category: coherent.category,
+          merchantEntityId: old.merchantEntityId,
+        },
+      );
+    const { id: existingId, ...fields } = learned,
+      ruleId = existingId ?? newId();
+    if (existingId)
+      await db
+        .update(s.rules)
+        .set({ ...fields, active: true })
+        .where(and(eq(s.rules.userId, uid), eq(s.rules.id, ruleId)));
+    else
+      await db.insert(s.rules).values({ id: ruleId, userId: uid, ...fields });
     if (applyToPast)
-      appliedToPast = await applyRuleToPast(db, uid, pattern, category);
+      appliedToPast = await applyRuleToPast(db, uid, {
+        ...learned,
+        id: ruleId,
+      });
   }
   if (refundPurchaseId) await linkRefund(db, uid, id, refundPurchaseId);
   else if (ownLink) await refreshRefundShares(db, uid, ownLink.purchaseId);
@@ -933,26 +971,48 @@ app.get("/api/rules", async (c) =>
   ),
 );
 // How many past rows a "remember this" rule would refile, so the client can offer it before saving.
+// `excludeId` leaves out the row being edited, which the edit itself files as your choice.
 app.get("/api/rules/preview", async (c) => {
-  const { merchant, category } = z
+  const { merchant, category, excludeId } = z
       .object({
         merchant: z.string().trim().min(1).max(200),
         category: categorySchema,
+        excludeId: z.string().min(1).max(100).optional(),
       })
       .parse({
         merchant: c.req.query("merchant"),
         category: c.req.query("category"),
+        excludeId: c.req.query("excludeId"),
       }),
-    pattern = rulePattern(merchant);
-  return c.json({
-    pattern,
-    count: (
-      await pastRuleMatches(
-        database(c.env.DB),
-        c.get("userId"),
-        pattern,
+    db = database(c.env.DB),
+    uid = c.get("userId");
+  // The row being edited supplies Plaid's merchant identity, as saving the rule would use it.
+  const row = excludeId
+      ? await db
+          .select({ merchantEntityId: s.transactions.merchantEntityId })
+          .from(s.transactions)
+          .where(
+            and(
+              eq(s.transactions.userId, uid),
+              eq(s.transactions.id, excludeId),
+            ),
+          )
+          .get()
+      : undefined,
+    learned = learnRule(
+      await db.select().from(s.rules).where(eq(s.rules.userId, uid)),
+      {
+        pattern: rulePattern(merchant),
+        merchant,
         category,
-      )
+        merchantEntityId: row?.merchantEntityId,
+      },
+    );
+  return c.json({
+    pattern: learned.pattern,
+    merchantEntityId: learned.merchantEntityId,
+    count: (await pastRuleMatches(db, uid, learned)).filter(
+      (id) => id !== excludeId,
     ).length,
   });
 });
@@ -1005,7 +1065,8 @@ app.post("/api/snapshots", async (c) => {
   const { month } = z.object({ month: monthSchema }).parse(await c.req.json()),
     db = database(c.env.DB),
     uid = c.get("userId");
-  if (month >= iso(new Date()).slice(0, 7))
+  const today = todayFor(c.req.header("X-Timezone"));
+  if (month >= today.slice(0, 7))
     throw new HTTPException(400, {
       message: "Finalize a completed calendar month",
     });
@@ -1019,7 +1080,7 @@ app.post("/api/snapshots", async (c) => {
       .select()
       .from(s.budgets)
       .where(eq(s.budgets.userId, uid));
-  const facts = analyze(rows, budgets, month);
+  const facts = analyze(rows, budgets, month, today);
   const id = newId();
   await db
     .insert(s.snapshots)
@@ -1164,7 +1225,7 @@ app.delete("/api/goals/:id", async (c) => {
 });
 app.post("/api/demo", async (c) => {
   if (c.env.DEMO_ENABLED !== "true") throw new HTTPException(404);
-  await seedDemo(c.env, c.get("userId"));
+  await seedDemo(c.env, c.get("userId"), todayFor(c.req.header("X-Timezone")));
   return c.json({ seeded: true });
 });
 app.get("/api/diagnostics", async (c) => {

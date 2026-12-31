@@ -38,9 +38,9 @@ test("demo screens work at mobile, tablet, desktop and large desktop sizes", asy
     ]) {
       await page.goto(path);
       await expect(page.locator(".page-heading h1")).toBeVisible();
-      await expect(
-        page.getByRole("heading", { name: "We couldn’t load this view" }),
-      ).toHaveCount(0);
+      // Every error state (ErrorState and inline errors) uses role="alert",
+      // whatever its title says.
+      await expect(page.getByRole("alert")).toHaveCount(0);
       await expect
         .poll(() =>
           page.evaluate(

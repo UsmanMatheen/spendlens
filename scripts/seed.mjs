@@ -35,6 +35,8 @@ const seeded = await fetch(base + "/api/demo", {
     "Content-Type": "application/json",
     Origin: origin,
     Cookie: cookie,
+    // Demo data ends on the local date, not the UTC one (evening west of UTC is already tomorrow there).
+    "X-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone,
   },
   body: "{}",
 });

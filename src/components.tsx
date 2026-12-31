@@ -11,7 +11,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   SearchX,
-  LoaderCircle,
+  RotateCw,
   AlertCircle,
   Wallet,
   ShoppingBasket,
@@ -215,6 +215,7 @@ export function Metric({
   change,
   featured = false,
   icon: Icon = Wallet,
+  note,
 }: {
   label: string;
   value: string;
@@ -222,6 +223,8 @@ export function Metric({
   change?: number | null;
   featured?: boolean;
   icon?: LucideIcon;
+  /** A quiet extra line under the detail, such as a net refund. */
+  note?: ReactNode;
 }) {
   return (
     <div className={"metric " + (featured ? "featured" : "")}>
@@ -243,14 +246,124 @@ export function Metric({
         ) : null}
         {detail}
       </div>
+      {note}
     </div>
   );
 }
+/**
+ * How an amount compares with the same days last month. The server leaves `changeBps` null
+ * when last month's base is too small for a fair percentage; the amount is still shown then,
+ * and "Not enough history" is kept for when there was nothing last month at all.
+ */
+export function comparedWithLastMonth(
+  changeBps: number | null,
+  previousCents: number,
+) {
+  if (changeBps !== null) return `${(changeBps / 100).toFixed(1)}% vs previous`;
+  return previousCents > 0
+    ? `${money(previousCents)} same days last month`
+    : "Not enough history to compare";
+}
+/** A count with its noun in the right number: "1 purchase", "3 purchases". */
+export const countOf = (n: number, one: string, many = one + "s") =>
+  `${n} ${n === 1 ? one : many}`;
+/**
+ * Refunds beyond what was spent (spending floors at $0, so the excess is reported beside it),
+ * in the money-in style. Nothing when there is none.
+ */
+export function NetRefund({
+  cents,
+  children = "Net refund",
+}: {
+  cents: number;
+  children?: ReactNode;
+}) {
+  if (cents <= 0) return null;
+  return (
+    <span className="net-refund">
+      {children} {money(cents)}
+    </span>
+  );
+}
+/**
+ * Tooltip for money bars: each series in dollars, and the period's net refund when refunds
+ * exceeded spending, so a $0 bar explains itself.
+ */
+export function MoneyBarTooltip({
+  active,
+  payload,
+  label,
+  formatLabel = String,
+}: {
+  active?: boolean;
+  payload?: readonly {
+    name?: string | number;
+    value?: unknown;
+    color?: string;
+    payload?: { netRefundCents?: number };
+  }[];
+  label?: string | number;
+  formatLabel?: (label: string) => string;
+}) {
+  if (!active || !payload?.length) return null;
+  const netRefund = payload[0].payload?.netRefundCents ?? 0;
+  return (
+    <div className="chart-tooltip">
+      <strong>{formatLabel(String(label))}</strong>
+      {payload.map((p) => (
+        <span key={String(p.name)}>
+          <i style={{ background: p.color }} />
+          {p.name}: {money(Number(p.value))}
+        </span>
+      ))}
+      <NetRefund cents={netRefund} />
+    </div>
+  );
+}
+/** The categorical chart palette, as theme tokens from styles.css. */
+export const chartColors = [1, 2, 3, 4, 5, 6, 7].map(
+  (n) => `var(--chart-${n})`,
+);
+/** Axis tick text for every chart: muted, and never below the 12px type floor. */
+export const chartTick = { fill: "var(--muted)", fontSize: 12 };
 /** Chart axis money: whole dollars with a real minus sign before the $ ("−$130", not "$-130"). */
 export const axisMoney = (cents: number) =>
   (cents < 0 ? "−" : "") +
   "$" +
   Math.abs(Number(cents) / 100).toLocaleString("en-US");
+/**
+ * Money in as few characters as it reads well, for tight spaces such as a calendar cell:
+ * 50¢, $300, $1.2k, $3.4M. Always shown with the full amount in an accessible label.
+ */
+export const compactMoney = (cents: number) => {
+  const sign = cents < 0 ? "\u2212" : "",
+    abs = Math.abs(cents);
+  if (abs < 100) return `${sign}${abs}¢`;
+  const dollars = abs / 100;
+  if (dollars < 1000) return `${sign}$${Math.round(dollars)}`;
+  const [value, unit] =
+    dollars < 1e6 ? [dollars / 1e3, "k"] : [dollars / 1e6, "M"];
+  // One decimal below 100 ($1.2k), none above ($120k); a trailing .0 is dropped.
+  const shown = value < 100 ? Number(value.toFixed(1)) : Math.round(value);
+  return `${sign}$${shown}${unit}`;
+};
+/**
+ * Y-axis ticks for a money chart, in cents: whole dollars at a round step (1, 2, 2.5 or 5 times a
+ * power of ten), from $0 to at least `floorCents`. A chart of nothing yet still reads $0 to $100
+ * instead of $0.00 to $0.04.
+ */
+export function moneyTicks(maxCents: number, floorCents = 10000): number[] {
+  const top = Math.max(maxCents, floorCents) / 100,
+    raw = top / 4,
+    magnitude = 10 ** Math.floor(Math.log10(raw)),
+    step = [1, 2, 2.5, 5, 10]
+      .map((m) => m * magnitude)
+      .find((s) => s >= raw && Number.isInteger(s))!;
+  return Array.from(
+    { length: Math.ceil(top / step) + 1 },
+    (_, i) => i * step * 100,
+  );
+}
 export type BudgetStatus = {
   key: "within" | "at" | "over";
   label: string;
@@ -304,53 +417,136 @@ export function Progress({
     </div>
   );
 }
-export function Empty({
+/**
+ * The one empty state: an icon, a short title, an optional explanation and an optional action.
+ * Use it wherever a list, chart or section has nothing to show yet.
+ */
+export function EmptyState({
   title,
   children,
   action,
+  icon: Icon = SearchX,
 }: {
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  icon?: LucideIcon;
 }) {
   return (
     <div className="empty">
-      <div className="empty-icon">
-        <SearchX size={27} />
+      <div className="empty-icon" aria-hidden="true">
+        <Icon size={24} />
       </div>
       <h3>{title}</h3>
-      <p>{children}</p>
+      {children && <p>{children}</p>}
       {action}
     </div>
   );
 }
-export function Loading() {
+/**
+ * The one loading state: skeleton blocks shaped like the content on the way, announced once to
+ * screen readers. `page` stands in for a whole screen, `section` for a list inside a card.
+ */
+export function LoadingState({
+  label = "Loading…",
+  variant = "section",
+  rows = 3,
+}: {
+  label?: string;
+  variant?: "page" | "section";
+  rows?: number;
+}) {
   return (
-    <div className="loading" role="status">
-      <LoaderCircle className="spin" size={25} />
-      <span>Bringing things into focus…</span>
+    <div
+      className={"loading-state " + variant}
+      role="status"
+      aria-live="polite"
+    >
+      <span className="sr-only">{label}</span>
+      {variant === "page" && (
+        <div className="skeleton-cards" aria-hidden="true">
+          {[0, 1, 2, 3].map((i) => (
+            <div className="skeleton-card" key={i}>
+              <span className="skeleton line short" />
+              <span className="skeleton line figure" />
+              <span className="skeleton line" />
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="skeleton-rows" aria-hidden="true">
+        {Array.from({ length: rows }, (_, i) => (
+          <div className="skeleton-row" key={i}>
+            <span className="skeleton dot" />
+            <span className="skeleton line" />
+            <span className="skeleton line short" />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
+/** Full-screen loading, for app start and lazy screens. */
+export function Loading() {
+  return <LoadingState variant="page" label="Loading SpendLens…" rows={4} />;
+}
+/** The one error state: what failed, the reason, and a way to try again. */
 export function ErrorState({
   error,
   retry,
+  title = "We couldn’t load this view",
 }: {
   error: Error;
   retry?: () => void;
+  title?: string;
 }) {
   return (
     <div className="error-state" role="alert">
-      <AlertCircle />
-      <h3>We couldn’t load this view</h3>
-      <p>{error.message}</p>
+      <div className="empty-icon error" aria-hidden="true">
+        <AlertCircle size={24} />
+      </div>
+      <h3>{title}</h3>
+      <p>{error.message || "Something went wrong. Please try again."}</p>
       {retry && (
         <button className="button secondary" onClick={retry}>
+          <RotateCw size={16} />
           Try again
         </button>
       )}
     </div>
   );
+}
+/**
+ * Renders a query's loading and error states the same way everywhere, and its data once it
+ * arrives. Errors offer a retry that refetches only this query.
+ */
+export function QueryState<T>({
+  query,
+  children,
+  loading,
+  errorTitle,
+}: {
+  query: {
+    data: T | undefined;
+    error: Error | null;
+    isPending: boolean;
+    refetch: () => unknown;
+  };
+  children: (data: T) => ReactNode;
+  loading?: ReactNode;
+  errorTitle?: string;
+}) {
+  if (query.error)
+    return (
+      <ErrorState
+        error={query.error}
+        title={errorTitle}
+        retry={() => void query.refetch()}
+      />
+    );
+  if (query.isPending || query.data === undefined)
+    return <>{loading ?? <LoadingState />}</>;
+  return <>{children(query.data)}</>;
 }
 export function Badge({
   children,

@@ -38,6 +38,8 @@ const plaidTransaction = z.object({
   authorized_date: z.string().nullable().optional(),
   name: z.string(),
   merchant_name: z.string().nullable(),
+  // Plaid's merchant identity: stable across name variants. Absent or null for many rows.
+  merchant_entity_id: z.string().nullable().optional(),
   amount: z.number().finite(),
   iso_currency_code: z.string().nullable(),
   pending: z.boolean(),
@@ -407,6 +409,7 @@ export async function syncItem(
           postedDate: t.pending ? null : t.date,
           description: t.name,
           merchant: t.merchant_name ?? undefined,
+          merchantEntityId: t.merchant_entity_id || undefined,
           amountCents: Math.abs(cents(String(t.amount))),
           direction: t.amount < 0 ? "credit" : "debit",
           type: plaidType(t.personal_finance_category),

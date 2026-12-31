@@ -47,7 +47,7 @@ import {
   ErrorState,
   ErrorBoundary,
 } from "./components";
-import { iso, shiftMonth } from "../shared/analytics";
+import { localToday, shiftMonth } from "../shared/analytics";
 const Overview = lazy(() => import("./overview"));
 const Transactions = lazy(() =>
   import("./transactions").then((m) => ({ default: m.Transactions })),
@@ -304,7 +304,7 @@ export default function App() {
   const { data: session, isPending } = authClient.useSession();
   // Signed-out visitors see only the sign-in page, so nothing is asked of the API until then.
   const bootstrap = useData<Bootstrap>("/bootstrap", !!session);
-  const [month, setMonth] = useState(iso(new Date()).slice(0, 7)),
+  const [month, setMonth] = useState(localToday().slice(0, 7)),
     [account, setAccount] = useState(""),
     [includePending, setIncludePending] = useState(false),
     [transaction, setTransaction] = useState<string | null>(null),
@@ -340,15 +340,28 @@ export default function App() {
   useEffect(() => {
     if (session) void queryClient.invalidateQueries();
   }, [session]);
-  if (isPending) return <Loading />;
+  if (isPending)
+    return (
+      <main className="boot-state">
+        <Loading />
+      </main>
+    );
   if (!session) return <Auth />;
-  if (bootstrap.isPending) return <Loading />;
+  if (bootstrap.isPending)
+    return (
+      <main className="boot-state">
+        <Loading />
+      </main>
+    );
   if (bootstrap.error)
     return (
-      <ErrorState
-        error={bootstrap.error}
-        retry={() => void bootstrap.refetch()}
-      />
+      <main className="boot-state">
+        <ErrorState
+          error={bootstrap.error}
+          title="We couldn’t open your workspace"
+          retry={() => void bootstrap.refetch()}
+        />
+      </main>
     );
   if (!bootstrap.data) return null;
   const data = bootstrap.data,
@@ -538,7 +551,7 @@ export default function App() {
                     </label>
                     <button
                       aria-label="Next month"
-                      disabled={month >= iso(new Date()).slice(0, 7)}
+                      disabled={month >= localToday().slice(0, 7)}
                       onClick={() => setMonth(shiftMonth(month, 1))}
                     >
                       <ChevronRight size={16} />

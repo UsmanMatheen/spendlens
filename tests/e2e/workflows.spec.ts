@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { signUp, signIn } from "./helpers";
+import { signUp, signIn, today } from "./helpers";
 
 test("signup, cash ledger, splits, learning, budget, CSV reconciliation, dark mode and mobile", async ({
   page,
@@ -56,7 +56,7 @@ test("signup, cash ledger, splits, learning, budget, CSV reconciliation, dark mo
     .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("link", { name: "Import", exact: true })
     .click();
-  const date = new Date().toISOString().slice(0, 10);
+  const date = today();
   await page.locator("input[type=file]").setInputFiles({
     name: "test-statement.csv",
     mimeType: "text/csv",

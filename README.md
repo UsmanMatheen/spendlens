@@ -131,7 +131,7 @@ npx wrangler deploy --dry-run
 
 Read [SECURITY.md](SECURITY.md) before exposing financial data publicly.
 
-- This release supports USD. Dates are calendar dates; the current reporting cutoff uses UTC. Historical bank dates are preserved.
+- This release supports USD. Dates are calendar dates; the current reporting cutoff is the user's local date (the browser sends its time zone; the server falls back to UTC without one). Historical bank dates are preserved.
 - Real Plaid Link/Sandbox and live Workers AI extraction require your private credentials and account setup. They cannot be verified against your provider accounts without that configuration.
 - Readable PDFs use a conservative date/description/amount layout parser. Unsupported layouts require configured AI, CSV, or manual entry; previews must be checked for completeness. Vision extraction is fallible and must be reviewed. HEIC needs conversion to JPEG/PNG.
 - An explicit account selection is required for imports; last-four inference is not used to silently assign accounts. Documents are never retained for later image previews.

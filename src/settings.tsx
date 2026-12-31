@@ -1,11 +1,11 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Download,
   ShieldCheck,
-  ArrowUpRight,
+  ArrowRight,
   Trash2,
-  Settings2,
-  Activity,
+  Sparkles,
 } from "lucide-react";
 import {
   useApp,
@@ -13,8 +13,10 @@ import {
   Card,
   Badge,
   Confirm,
-  Empty,
+  EmptyState,
+  QueryState,
   CategoryOptions,
+  sourceLabels,
 } from "./components";
 import { useAction, useData, send } from "./api";
 import type { Rule } from "../shared/types";
@@ -25,11 +27,43 @@ interface Diagnostics {
   classification: { source: string; count: number }[];
   audit: { id: string; action: string; createdAt: string; entityId: string }[];
 }
+/** Audit actions as people would say them; unknown ones fall back to humanize(). */
+const auditLabels: Record<string, string> = {
+  "account.disconnected": "Account disconnected",
+  "budget.updated": "Budget updated",
+  "budget.deleted": "Budget removed",
+  "classification.suggested": "Category suggested",
+  "duplicate.merged": "Duplicate merged",
+  "import.committed": "Statement imported",
+  "import.deleted": "Import deleted",
+  "participant.removed": "Shared expense person removed",
+  "plaid.synced": "Bank synced",
+  "refund.linked": "Refund linked to its purchase",
+  "rule.applied": "Merchant rule applied",
+  "transaction.edited": "Transaction edited",
+};
+/** "refund.linked" or "needs_review" -> "Refund linked", "Needs review". */
+const humanize = (key: string) => {
+  const words = key.replace(/[._]/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+const environmentLabel = (env: string) =>
+  env === "production"
+    ? "Live"
+    : env === "sandbox"
+      ? "Test mode"
+      : humanize(env || "Not set up");
 export default function SettingsPage() {
   const { bootstrap } = useApp(),
     rules = useData<Rule[]>("/rules"),
     diagnostics = useData<Diagnostics>("/diagnostics"),
-    [deleting, setDeleting] = useState<string | null>(null);
+    [deleting, setDeleting] = useState<string | null>(null),
+    connected = bootstrap.items.filter(
+      (i) => i.status !== "disconnected",
+    ).length,
+    reconnect = bootstrap.items.filter((i) =>
+      ["reconnect", "error"].includes(i.status),
+    ).length;
   const preference = useAction((data: unknown) =>
     send("/preferences", data, "PATCH"),
   );
@@ -99,151 +133,171 @@ export default function SettingsPage() {
             <ShieldCheck size={27} />
             <h3>A copy, whenever you need it.</h3>
             <p>
-              Export transactions as CSV, or download a structured JSON backup
-              with sources, splits, budgets, rules, and people.
+              Download your transactions as a spreadsheet, or a full backup with
+              sources, splits, budgets, rules, and people.
             </p>
             <div className="button-group">
               <a href="/api/export?format=json" className="button">
                 <Download size={16} />
-                JSON backup
+                Full backup (JSON)
               </a>
               <a href="/api/export?format=csv" className="button secondary">
-                CSV <ArrowUpRight size={16} />
+                <Download size={16} />
+                Transactions (CSV)
               </a>
             </div>
           </div>
         </Card>
       </div>
-      <Card
-        title="The things your ledger has learned"
-        action={<Settings2 size={19} />}
-      >
+      <Card title="The things your ledger has learned">
         <p className="help-text">
           Merchant rules apply before automatic classification. Your explicit
           corrections take priority.
         </p>
-        {rules.data?.length ? (
-          <div className="rules-list">
-            {rules.data.map((r) => (
-              <div key={r.id}>
-                <div>
-                  <strong>{r.merchant}</strong>
-                  <small>{r.pattern}</small>
-                </div>
-                <select
-                  aria-label={"Category for " + r.merchant}
-                  value={r.category}
-                  onChange={(e) =>
-                    update.mutate({ id: r.id, category: e.target.value })
-                  }
-                >
-                  <CategoryOptions />
-                </select>
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={r.active}
-                    onChange={(e) =>
-                      update.mutate({ id: r.id, active: e.target.checked })
-                    }
-                  />
-                  Active
-                </label>
-                <button
-                  className="icon-button"
-                  aria-label={"Delete rule for " + r.merchant}
-                  onClick={() => setDeleting(r.id)}
-                >
-                  <Trash2 size={16} />
-                </button>
+        <QueryState query={rules} errorTitle="We couldn’t load your rules">
+          {(list) =>
+            list.length ? (
+              <div className="rules-list">
+                {list.map((r) => (
+                  <div key={r.id}>
+                    <div>
+                      <strong>{r.merchant}</strong>
+                      <small>Matches “{r.pattern}”</small>
+                      {r.merchantEntityId && (
+                        <small>Matches all names for this merchant</small>
+                      )}
+                    </div>
+                    <select
+                      aria-label={"Category for " + r.merchant}
+                      value={r.category}
+                      onChange={(e) =>
+                        update.mutate({ id: r.id, category: e.target.value })
+                      }
+                    >
+                      <CategoryOptions />
+                    </select>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={r.active}
+                        onChange={(e) =>
+                          update.mutate({ id: r.id, active: e.target.checked })
+                        }
+                      />
+                      Active
+                    </label>
+                    <button
+                      className="icon-button"
+                      aria-label={"Delete rule for " + r.merchant}
+                      onClick={() => setDeleting(r.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : (
-          <Empty title="Your preferences make this smarter">
-            Choose “Always use this category” when reviewing a transaction to
-            teach your ledger.
-          </Empty>
-        )}
+            ) : (
+              <EmptyState
+                title="Your preferences make this smarter"
+                icon={Sparkles}
+              >
+                Choose “Always use this category” when reviewing a transaction
+                to teach your ledger.
+              </EmptyState>
+            )
+          }
+        </QueryState>
       </Card>
-      <Card title="Connection & AI diagnostics" action={<Activity size={19} />}>
+      <Card
+        title="Connections and automation"
+        action={
+          <Link className="text-link" to="/accounts">
+            Manage accounts <ArrowRight size={15} />
+          </Link>
+        }
+      >
         <div className="diagnostics-grid">
           <div>
-            <span>Environment</span>
-            <strong>{bootstrap.plaidEnvironment}</strong>
+            <span>Bank connections</span>
+            <strong>{environmentLabel(bootstrap.plaidEnvironment)}</strong>
           </div>
           <div>
-            <span>Institutions</span>
-            <strong>
-              {
-                bootstrap.items.filter((i) => i.status !== "disconnected")
-                  .length
-              }
-            </strong>
+            <span>Connected banks</span>
+            <strong>{connected}</strong>
           </div>
           <div>
-            <span>Financial accounts</span>
+            <span>Need reconnecting</span>
+            <strong>{reconnect}</strong>
+          </div>
+          <div>
+            <span>Accounts</span>
             <strong>{bootstrap.accounts.length}</strong>
           </div>
           <div>
-            <span>Pending reconnects</span>
-            <strong>
-              {bootstrap.items.filter((i) => i.status === "reconnect").length}
-            </strong>
+            <span>AI categorization</span>
+            <strong>{bootstrap.aiEnabled ? "On" : "Off"}</strong>
           </div>
           <div>
-            <span>Workers AI</span>
-            <strong>{bootstrap.aiEnabled ? "Enabled" : "Disabled"}</strong>
-          </div>
-          <div>
-            <span>AI calls today</span>
+            <span>AI requests today</span>
             <strong>
               {diagnostics.data?.aiUsage.reduce((n, u) => n + u.count, 0) ?? 0}
             </strong>
           </div>
         </div>
-        {bootstrap.items.map((i) => (
-          <div className="diagnostic-item" key={i.id}>
-            <strong>{i.institution}</strong>
-            <Badge tone={i.status === "connected" ? "green" : "amber"}>
-              {i.status}
-            </Badge>
-            <small>
-              Last success: {i.lastSuccess ?? "Not yet"} · Last webhook:{" "}
-              {i.lastWebhook ?? "Not yet"}
-              {i.syncError ? " · Error: " + i.syncError : ""}
-            </small>
+        {!!diagnostics.data?.classification.length && (
+          <div className="classification-summary">
+            <h3>How your transactions were categorized</h3>
+            <div className="classification-stats">
+              {diagnostics.data.classification.map((c) => (
+                <Badge key={c.source}>
+                  {(sourceLabels[c.source] ?? humanize(c.source)) +
+                    " · " +
+                    c.count}
+                </Badge>
+              ))}
+              {diagnostics.data.aiUsage.map((u) => (
+                <Badge
+                  key={u.operation + u.success}
+                  tone={u.success ? "neutral" : "amber"}
+                >
+                  {`AI ${u.operation} · ${u.count} ${u.success ? "succeeded" : "failed"}`}
+                </Badge>
+              ))}
+            </div>
           </div>
-        ))}
-        <div className="classification-stats">
-          {diagnostics.data?.classification.map((c) => (
-            <Badge key={c.source}>
-              {c.source}: {c.count}
-            </Badge>
-          ))}
-          {diagnostics.data?.aiUsage.map((u) => (
-            <Badge
-              key={u.operation + u.success}
-              tone={u.success ? "neutral" : "amber"}
-            >
-              {u.operation}: {u.count} {u.success ? "successful" : "failed"}
-            </Badge>
-          ))}
-        </div>
+        )}
         <p className="help-text">
-          When AI is unavailable, bank syncing, CSV imports, manual review,
-          budgets, and calculations continue to work.
+          When AI is off or unavailable, bank syncing, imports, review, budgets
+          and calculations all keep working.
         </p>
       </Card>
       <Card title="Recent account activity">
-        <div className="audit-list">
-          {diagnostics.data?.audit.slice(0, 15).map((e) => (
-            <div key={e.id}>
-              <span>{e.action.replaceAll(".", " ")}</span>
-              <time>{new Date(e.createdAt).toLocaleString()}</time>
-            </div>
-          ))}
-        </div>
+        <QueryState
+          query={diagnostics}
+          errorTitle="We couldn’t load recent activity"
+        >
+          {(d) =>
+            d.audit.length ? (
+              <div className="audit-list">
+                {d.audit.slice(0, 15).map((e) => (
+                  <div key={e.id}>
+                    <span>{auditLabels[e.action] ?? humanize(e.action)}</span>
+                    <time dateTime={e.createdAt}>
+                      {new Date(e.createdAt).toLocaleString("en-US", {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </time>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState title="Nothing yet">
+                Imports, edits and syncs will be listed here.
+              </EmptyState>
+            )
+          }
+        </QueryState>
       </Card>
       <Confirm
         open={!!deleting}

@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, it, expect } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { testDatabase } from "./d1";
 import {
@@ -331,6 +331,234 @@ describe("real SQLite ledger integration", () => {
     expect(bulk.status).toBe(400);
     expect((await ownTransaction(db, "u", other.id)).type).toBe("expense");
   });
+  it("applies the edit's category and type rules when adding a transaction by hand", async () => {
+    const db = database(env.DB),
+      add = async (body: Record<string, unknown>) => {
+        const res = await req("/transactions", "POST", {
+          accountId: "a",
+          date: "2026-09-18",
+          description: "Hand added",
+          amountCents: 1200,
+          ...body,
+        });
+        return {
+          status: res.status,
+          body: (await res.json()) as { id: string; error?: string },
+        };
+      };
+    const goingOutRefund = await add({ type: "refund", direction: "debit" });
+    expect(goingOutRefund.status).toBe(400);
+    expect(goingOutRefund.body.error).toMatch(/money going out/);
+    const comingInExpense = await add({ type: "expense", direction: "credit" });
+    expect(comingInExpense.status).toBe(400);
+    expect(comingInExpense.body.error).toMatch(/money coming in/);
+    const salaryAsGroceries = await add({
+      category: "Groceries",
+      direction: "credit",
+    });
+    expect(salaryAsGroceries.status).toBe(400);
+    expect(salaryAsGroceries.body.error).toMatch(
+      /change the type to Refund first/,
+    );
+    const contradiction = await add({ type: "expense", category: "Income" });
+    expect(contradiction.status).toBe(400);
+    expect(contradiction.body.error).toMatch(/Income doesn't go with/);
+    const transferAsCoffee = await add({
+      type: "internal_transfer",
+      category: "Coffee",
+    });
+    expect(transferAsCoffee.status).toBe(400);
+    expect(transferAsCoffee.body.error).toMatch(/Coffee doesn't go with/);
+    expect(await db.select().from(s.transactions)).toHaveLength(0);
+    // Choosing Income moves the type, as on edit (money going out is an income reversal).
+    const reversal = await add({ category: "Income", direction: "debit" });
+    expect(reversal.status).toBe(201);
+    expect(await ownTransaction(db, "u", reversal.body.id)).toMatchObject({
+      type: "income",
+      category: "Income",
+      classificationSource: "user",
+    });
+    const refund = await add({
+      type: "refund",
+      direction: "credit",
+      category: "Groceries",
+      description: "Corner store refund",
+    });
+    expect(refund.status).toBe(201);
+    expect(await ownTransaction(db, "u", refund.body.id)).toMatchObject({
+      type: "refund",
+      category: "Groceries",
+    });
+    // Without a category, the merchant still decides.
+    const coffee = await add({ type: "expense", description: "STARBUCKS 9" });
+    expect((await ownTransaction(db, "u", coffee.body.id)).category).toBe(
+      "Coffee",
+    );
+  });
+  it("keeps a hand-added refund out of review once it has a category", async () => {
+    const db = database(env.DB),
+      add = async (body: Record<string, unknown>) => {
+        const res = await req("/transactions", "POST", {
+          accountId: "a",
+          date: "2026-09-18",
+          amountCents: 1200,
+          direction: "credit",
+          ...body,
+        });
+        expect(res.status).toBe(201);
+        return ownTransaction(
+          db,
+          "u",
+          ((await res.json()) as { id: string }).id,
+        );
+      };
+    // You chose the category, and no purchase matches: nothing to confirm.
+    expect(
+      await add({
+        description: "Neighborhood market",
+        type: "refund",
+        category: "Groceries",
+      }),
+    ).toMatchObject({ type: "refund", category: "Groceries", review: false });
+    expect(
+      await add({
+        description: "Office lunch payback",
+        type: "reimbursement",
+        category: "Restaurants",
+      }),
+    ).toMatchObject({ type: "reimbursement", review: false });
+    // A credit on a card is a refund; its merchant resolves the category.
+    expect(await add({ description: "STARBUCKS STORE 1001" })).toMatchObject({
+      type: "refund",
+      category: "Coffee",
+      review: false,
+    });
+    // With no category at all it still asks.
+    expect(
+      await add({ description: "Mystery credit", type: "refund" }),
+    ).toMatchObject({ category: "Other", review: true });
+  });
+  it("floors spending at zero on analytics and questions, with the excess as net refund", async () => {
+    const db = database(env.DB),
+      now = new Date(),
+      last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+        .toISOString()
+        .slice(0, 7);
+    const rows: [string, string, number, string, string?][] = [
+      ["10", "WHOLE FOODS", 8210, "Groceries"],
+      ["11", "STARBUCKS", 550, "Coffee"],
+      ["12", "SHELL", 4000, "Gas"],
+      ["13", "AMAZON REFUND", 15000, "Clothing", "refund"],
+    ];
+    for (const [day, description, amountCents, category, type] of rows)
+      await ingest(
+        db,
+        "u",
+        input({
+          date: last + "-" + day,
+          description,
+          amountCents,
+          category,
+          sourceId: description,
+          ...(type ? { type, direction: "credit" } : {}),
+        }),
+      );
+    const analytics = (await (
+      await req("/analytics?month=" + last)
+    ).json()) as { personalCents: number; netRefundCents: number };
+    expect(analytics).toMatchObject({
+      personalCents: 12760,
+      netRefundCents: 15000,
+    });
+    const answer = (await (
+      await req("/query", "POST", { question: "spending last month" })
+    ).json()) as { totalCents: number; netRefundCents: number };
+    expect(answer).toMatchObject({ totalCents: 12760, netRefundCents: 15000 });
+    const shopping = (await (
+      await req("/query", "POST", { question: "clothing last month" })
+    ).json()) as { totalCents: number; netRefundCents: number };
+    expect(shopping).toMatchObject({ totalCents: 0, netRefundCents: 15000 });
+    // A charge filter lists money-out spending only: never the refund, never a net refund.
+    const charges = (await (
+      await req("/query", "POST", {
+        question: "show charges over $50 last month",
+      })
+    ).json()) as {
+      totalCents: number;
+      netRefundCents: number;
+      count: number;
+      transactions: { description: string }[];
+    };
+    expect(charges).toMatchObject({
+      totalCents: 8210,
+      netRefundCents: 0,
+      count: 1,
+    });
+    expect(charges.transactions.map((t) => t.description)).toEqual([
+      "WHOLE FOODS",
+    ]);
+  });
+  it("uses the client's time zone for today, and UTC without one", async () => {
+    const zoned = (path: string, timeZone?: string, init: RequestInit = {}) =>
+      app.request(
+        "http://localhost:5173/api" + path,
+        {
+          ...init,
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:5173",
+            ...(timeZone ? { "X-Timezone": timeZone } : {}),
+          },
+        },
+        env,
+      );
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 7pm on Dec 28 in Chicago is Dec 29 in UTC.
+      vi.setSystemTime(new Date("2026-12-29T01:00:00Z"));
+      const through = async (timeZone?: string) =>
+        (await (await zoned("/analytics", timeZone)).json()) as {
+          month: string;
+          through: string;
+          daysRemaining: number;
+        };
+      expect(await through("America/Chicago")).toMatchObject({
+        month: "2026-12",
+        through: "2026-12-28",
+        daysRemaining: 3,
+      });
+      expect(await through()).toMatchObject({ through: "2026-12-29" });
+      expect(await through("Not/AZone")).toMatchObject({
+        through: "2026-12-29",
+      });
+      // New Year's Eve evening in Chicago is still December, not January.
+      vi.setSystemTime(new Date("2027-01-01T03:00:00Z"));
+      expect(await through("America/Chicago")).toMatchObject({
+        month: "2026-12",
+        through: "2026-12-31",
+        daysRemaining: 0,
+      });
+      expect(await through()).toMatchObject({ month: "2027-01" });
+      // December is not yet complete there, so it cannot be finalized.
+      const early = await zoned("/snapshots", "America/Chicago", {
+        method: "POST",
+        body: JSON.stringify({ month: "2026-12" }),
+      });
+      expect(early.status).toBe(400);
+      const answer = (await (
+        await zoned("/query", "America/Chicago", {
+          method: "POST",
+          body: JSON.stringify({ question: "spending this month" }),
+        })
+      ).json()) as { query: { from: string; to: string } };
+      expect(answer.query).toMatchObject({
+        from: "2026-12-01",
+        to: "2026-12-31",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("learns corrections and applies them to future rows", async () => {
     const db = database(env.DB);
     const first = await ingest(
@@ -428,20 +656,29 @@ describe("real SQLite ledger integration", () => {
       );
     await req("/transactions/" + chosen.id, "PATCH", { category: "Gifts" });
     await removePlaidRows(db, "u", ["m4"]);
-    const preview = async () =>
+    const preview = async (excludeId?: string) =>
       (await (
         await req(
           "/rules/preview?merchant=" +
             encodeURIComponent("Fresh Meat Factory") +
             "&category=" +
-            encodeURIComponent("Groceries"),
+            encodeURIComponent("Groceries") +
+            (excludeId ? "&excludeId=" + excludeId : ""),
         )
       ).json()) as { count: number; pattern: string };
     // The row being edited, the past row; not the user's own choice, the removed row or other merchants.
     expect(await preview()).toEqual({
       pattern: "fresh meat factory",
+      merchantEntityId: null,
       count: 2,
     });
+    // Leaving out the row being edited counts only the past rows.
+    expect(await preview(edited.id)).toEqual({
+      pattern: "fresh meat factory",
+      merchantEntityId: null,
+      count: 1,
+    });
+    expect((await preview(foreign.id)).count).toBe(2);
     expect(
       (
         await req("/transactions/" + edited.id, "PATCH", {
@@ -477,6 +714,108 @@ describe("real SQLite ledger integration", () => {
       .where(eq(s.audit.action, "rule.applied"));
     expect(audit).toHaveLength(1);
     expect(audit[0].userId).toBe("u");
+  });
+  it("learns a rule for Plaid's merchant identity, so every name variant follows it", async () => {
+    const db = database(env.DB),
+      AMZN = "amzn-entity",
+      bank = (
+        sourceId: string,
+        description: string,
+        extra: Record<string, unknown> = {},
+      ) =>
+        ingest(
+          db,
+          "u",
+          input({ description, sourceId, merchantEntityId: AMZN, ...extra }),
+        );
+    const edited = await bank("a1", "AMZ MKTPLACE PMTS"),
+      variant = await bank("a2", "Bezos Retail 2K4", { date: "2026-09-01" }),
+      named = await bank("a3", "Amz Mktplace Pmts", {
+        date: "2026-08-01",
+        merchantEntityId: undefined,
+      }),
+      csv = await ingest(
+        db,
+        "u",
+        input({
+          description: "Bezos Retail 2K4",
+          sourceType: "csv",
+          sourceId: "c1",
+          date: "2026-07-01",
+          // A client cannot claim a merchant identity for an imported row.
+          merchantEntityId: AMZN,
+        }),
+      );
+    expect((await ownTransaction(db, "u", csv.id)).merchantEntityId).toBeNull();
+    const preview = async () =>
+      (await (
+        await req(
+          "/rules/preview?merchant=" +
+            encodeURIComponent("Amz Mktplace Pmts") +
+            "&category=Gifts&excludeId=" +
+            edited.id,
+        )
+      ).json()) as {
+        count: number;
+        pattern: string;
+        merchantEntityId: string | null;
+      };
+    // The variant by identity, the identity-less row by name; not the CSV row with another name.
+    expect(await preview()).toEqual({
+      pattern: "amz mktplace pmts",
+      merchantEntityId: AMZN,
+      count: 2,
+    });
+    const response = await req("/transactions/" + edited.id, "PATCH", {
+      category: "Gifts",
+      learn: true,
+      applyToPast: true,
+    });
+    expect(
+      ((await response.json()) as { appliedToPast: number }).appliedToPast,
+    ).toBe(2);
+    const category = async (id: string) =>
+      (await ownTransaction(db, "u", id)).category;
+    expect(await category(variant.id)).toBe("Gifts");
+    expect(await category(named.id)).toBe("Gifts");
+    expect(await category(csv.id)).not.toBe("Gifts");
+    // A new row under yet another name is filed by the rule when it syncs.
+    const next = await bank("a4", "AMAZON PRIME*XY12");
+    expect(await ownTransaction(db, "u", next.id)).toMatchObject({
+      category: "Gifts",
+      classificationSource: "rule",
+    });
+    // Teaching it again on a variant updates the same rule instead of adding one.
+    await req("/transactions/" + variant.id, "PATCH", {
+      category: "Clothing",
+      learn: true,
+    });
+    const rules = (await (await req("/rules")).json()) as {
+      merchantEntityId: string | null;
+      pattern: string;
+      category: string;
+    }[];
+    expect(rules).toHaveLength(1);
+    expect(rules[0]).toMatchObject({
+      merchantEntityId: AMZN,
+      pattern: "amz mktplace pmts",
+      category: "Clothing",
+    });
+    // The transaction list finds the merchant under all its names: the identity's rows and the
+    // identity-less rows named like one of them (the CSV row shares the variant's name).
+    const listed = (await (
+      await req("/transactions?merchantEntityId=" + AMZN)
+    ).json()) as { rows: { id: string }[] };
+    expect(listed.rows.map((r) => r.id).sort()).toEqual(
+      [edited.id, variant.id, named.id, next.id, csv.id].sort(),
+    );
+    expect(
+      (
+        (await (
+          await req("/transactions?merchantEntityId=unknown")
+        ).json()) as { rows: unknown[] }
+      ).rows,
+    ).toHaveLength(0);
   });
   it("links proportional refunds and rejects excess refund totals", async () => {
     const db = database(env.DB);
