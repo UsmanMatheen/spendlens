@@ -567,6 +567,11 @@ const plain = (plan: RestorePlan) => ({
   skipped: plan.skipped,
   deleted: plan.deleted,
 });
+/** Per-mode preview: the counts and the banks that mode would leave to reconnect. */
+const choice = (plan: RestorePlan) => ({
+  ...plain(plan),
+  reconnect: plan.reconnect,
+});
 export function registerRestore(app: App, limit: Limit) {
   const size = bodyLimit({
     // Room for multipart framing around a 10 MB file.
@@ -604,9 +609,10 @@ export function registerRestore(app: App, limit: Limit) {
       valid: true,
       ...summary(backup),
       existing,
+      // Kept for older clients; each mode now carries its own list.
       reconnect: replace.reconnect,
-      merge: plain(merge),
-      replace: plain(replace),
+      merge: choice(merge),
+      replace: choice(replace),
     });
   });
   app.post("/api/restore", size, async (c) => {

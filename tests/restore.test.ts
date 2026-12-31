@@ -503,6 +503,17 @@ describe("backup restore", () => {
     // Preview is a POST, but it never writes.
     expect(await ledgerState()).toEqual(before);
   });
+  it("previews the banks to reconnect for merge as well as replace", async () => {
+    await seedLedger();
+    const backup = await exportBackup();
+    as("w");
+    const preview = (await (
+      await req("/restore/preview", "POST", { backup })
+    ).json()) as Record<string, { reconnect: unknown[] }>;
+    const bank = [{ name: "Plaid Checking", institution: "Plaid Bank" }];
+    expect(preview.merge.reconnect).toEqual(bank);
+    expect(preview.replace.reconnect).toEqual(bank);
+  });
   it("reconnecting a restored bank reuses its account and does not count history twice", async () => {
     const plaidEnv = {
       ...env,
