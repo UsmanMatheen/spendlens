@@ -536,11 +536,7 @@ export default function Overview() {
             <Landmark size={17} />
             <p>
               Your picture is only as complete as your data.{" "}
-              {reviewCount
-                ? reviewCount === 1
-                  ? "1 transaction needs review. "
-                  : `${reviewCount} transactions need review. `
-                : ""}
+              {reviewCount ? `${reviewCount} in your Review inbox. ` : ""}
               Account connections and statement imports may not include every
               transaction.
             </p>

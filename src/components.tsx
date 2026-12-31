@@ -237,11 +237,11 @@ export function Metric({
         {change !== undefined && change !== null ? (
           <span className={"change " + (change <= 0 ? "good" : "bad")}>
             {change <= 0 ? (
-              <ArrowDownRight size={14} />
+              <ArrowDownRight size={14} aria-hidden="true" />
             ) : (
-              <ArrowUpRight size={14} />
+              <ArrowUpRight size={14} aria-hidden="true" />
             )}{" "}
-            {Math.abs(change / 100).toFixed(1)}%
+            {signedPercent(change)}
           </span>
         ) : null}
         {detail}
