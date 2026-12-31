@@ -14,6 +14,8 @@ import {
  * `userId`, provider tokens or anything else the restore does not copy on purpose.
  */
 export const BACKUP_MAX_BYTES = 10 * 1024 * 1024;
+/** Free-form JSON (snapshot facts, import reports) per record; a D1 row holds at most 2 MB. */
+export const BACKUP_MAX_RECORD_BYTES = 1_000_000;
 export const backupLimits = {
   accounts: 500,
   transactions: 50_000,
@@ -251,6 +253,22 @@ export function validateBackup(raw: unknown): Backup {
     );
   const backup = parsed.data,
     problems: { path: string; message: string }[] = [];
+  const encoder = new TextEncoder(),
+    large: { path: string; message: string }[] = [];
+  const bounded = (path: string, value: unknown) => {
+    if (
+      value &&
+      encoder.encode(JSON.stringify(value)).length > BACKUP_MAX_RECORD_BYTES
+    )
+      large.push({ path, message: "Larger than 1 MB" });
+  };
+  backup.snapshots.forEach((x, i) => bounded(`snapshots.${i}.facts`, x.facts));
+  backup.imports.forEach((m, i) => bounded(`imports.${i}.report`, m.report));
+  if (large.length)
+    throw new BackupError(
+      "A record in this backup is larger than SpendLens can store (1 MB).",
+      large.slice(0, 20),
+    );
   const ids = (entity: BackupEntity, rows: { id: string }[]) => {
     const seen = new Set<string>();
     rows.forEach((row, i) => {
