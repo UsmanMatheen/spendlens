@@ -64,9 +64,20 @@ export default function SettingsPage() {
     connected = bootstrap.items.filter(
       (i) => i.status !== "disconnected",
     ).length,
-    reconnect = bootstrap.items.filter((i) =>
-      ["reconnect", "error"].includes(i.status),
-    ).length;
+    // Banks to reconnect, matching the Accounts badges: connections in error, plus bank accounts
+    // with no connection behind them (e.g. restored from a backup), counted once per bank.
+    reconnect =
+      bootstrap.items.filter((i) => ["reconnect", "error"].includes(i.status))
+        .length +
+      new Set(
+        bootstrap.accounts
+          .filter(
+            (a) =>
+              a.source === "plaid" &&
+              !bootstrap.items.some((i) => i.id === a.plaidItemId),
+          )
+          .map((a) => a.institution),
+      ).size;
   const preference = useAction((data: unknown) =>
     send("/preferences", data, "PATCH"),
   );
