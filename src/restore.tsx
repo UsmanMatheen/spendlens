@@ -29,6 +29,7 @@ export type Counts = Record<
 >;
 type Reconnect = { name: string; institution: string }[];
 type Outcome = { inserted: Counts; skipped: Counts; deleted: Counts };
+type PlanOutcome = Outcome & { reconnect?: Reconnect };
 type Mode = "merge" | "replace";
 interface Preview {
   valid: true;
@@ -39,8 +40,8 @@ interface Preview {
   dateRange: { from: string; to: string } | null;
   existing: Counts;
   reconnect: Reconnect;
-  merge: Outcome;
-  replace: Outcome;
+  merge: PlanOutcome;
+  replace: PlanOutcome;
 }
 interface Restored extends Outcome {
   restored: true;
@@ -362,9 +363,9 @@ function RestoreDialog({ onClose }: { onClose: () => void }) {
                     </>
                   )}
                 </div>
-                {p.reconnect.length > 0 && mode === "replace" && (
+                {(p[mode].reconnect ?? (mode === "replace" ? p.reconnect : [])).length > 0 && (
                   <p className="help-text">
-                    {countOf(p.reconnect.length, "bank account")} will need
+                    {countOf((p[mode].reconnect ?? p.reconnect).length, "bank account")} will need
                     reconnecting in Accounts afterwards.
                   </p>
                 )}
