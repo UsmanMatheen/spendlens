@@ -20,6 +20,8 @@ import {
 } from "./components";
 import { useAction, useData, send } from "./api";
 import type { Rule } from "../shared/types";
+/** A rule as /rules lists it: an identity rule also names the merchant it follows. */
+type ListedRule = Rule & { merchantName?: string | null };
 interface Diagnostics {
   environment: string;
   aiEnabled: boolean;
@@ -55,7 +57,7 @@ const environmentLabel = (env: string) =>
       : humanize(env || "Not set up");
 export default function SettingsPage() {
   const { bootstrap } = useApp(),
-    rules = useData<Rule[]>("/rules"),
+    rules = useData<ListedRule[]>("/rules"),
     diagnostics = useData<Diagnostics>("/diagnostics"),
     [deleting, setDeleting] = useState<string | null>(null),
     connected = bootstrap.items.filter(
@@ -161,14 +163,17 @@ export default function SettingsPage() {
                 {list.map((r) => (
                   <div key={r.id}>
                     <div>
-                      <strong>{r.merchant}</strong>
-                      <small>Matches “{r.pattern}”</small>
-                      {r.merchantEntityId && (
-                        <small>Matches all names for this merchant</small>
-                      )}
+                      <strong>{r.merchantName || r.merchant}</strong>
+                      <small>
+                        {r.merchantEntityId
+                          ? `All names for this merchant, and imports matching “${r.pattern}”`
+                          : `Matches “${r.pattern}”`}
+                      </small>
                     </div>
                     <select
-                      aria-label={"Category for " + r.merchant}
+                      aria-label={
+                        "Category for " + (r.merchantName || r.merchant)
+                      }
                       value={r.category}
                       onChange={(e) =>
                         update.mutate({ id: r.id, category: e.target.value })
@@ -188,7 +193,9 @@ export default function SettingsPage() {
                     </label>
                     <button
                       className="icon-button"
-                      aria-label={"Delete rule for " + r.merchant}
+                      aria-label={
+                        "Delete rule for " + (r.merchantName || r.merchant)
+                      }
                       onClick={() => setDeleting(r.id)}
                     >
                       <Trash2 size={16} />

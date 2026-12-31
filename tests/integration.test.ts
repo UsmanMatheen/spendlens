@@ -794,6 +794,7 @@ describe("real SQLite ledger integration", () => {
       merchantEntityId: string | null;
       pattern: string;
       category: string;
+      merchantName: string | null;
     }[];
     expect(rules).toHaveLength(1);
     expect(rules[0]).toMatchObject({
@@ -801,6 +802,8 @@ describe("real SQLite ledger integration", () => {
       pattern: "amz mktplace pmts",
       category: "Clothing",
     });
+    // It is listed under the name the identity's rows use most (merchantGroups), not the variant.
+    expect(rules[0].merchantName).toBe("Amz Mktplace Pmts");
     // The transaction list finds the merchant under all its names: the identity's rows and the
     // identity-less rows named like one of them (the CSV row shares the variant's name).
     const listed = (await (
