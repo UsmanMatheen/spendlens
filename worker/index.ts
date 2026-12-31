@@ -54,6 +54,7 @@ import { seedDemo } from "./seed";
 import { registerImports } from "./imports";
 import { registerReports } from "./reports";
 import { registerClassification } from "./classification";
+import { registerRestore } from "./restore";
 type App = { Bindings: Env; Variables: { userId: string; requestId: string } };
 export const app = new Hono<App>();
 app.use(
@@ -233,6 +234,7 @@ app.use("/api/*", async (c, next) => {
 registerImports(app);
 registerReports(app);
 registerClassification(app);
+registerRestore(app, limit);
 app.get("/api/bootstrap", async (c) => {
   const db = database(c.env.DB),
     uid = c.get("userId");
